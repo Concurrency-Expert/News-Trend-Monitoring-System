@@ -71,7 +71,6 @@ MEDIA_STOPWORDS: frozenset[str] = frozenset(
         "pagi",
         "sore",
         # Common dateline / web boilerplate
-        "jakarta",
         "baca",
         "simak",
         "selengkapnya",
@@ -152,7 +151,7 @@ _PORTAL_DATELINE_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _CITY_DATELINE_RE = re.compile(
-    r"^\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+[-–—]\s+",
+    r"^\s*(?:[A-Z][a-z]+|[A-Z]{2,})(?:\s+(?:[A-Z][a-z]+|[A-Z]{2,})){0,2}\s*[-–—]\s+",
     re.MULTILINE,
 )
 _TOKEN_RE = re.compile(r"[a-z]+")

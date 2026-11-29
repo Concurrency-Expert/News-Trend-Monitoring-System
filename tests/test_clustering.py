@@ -487,3 +487,209 @@ def test_topic_document_matches_contract_diagram_schema():
     assert type(topic["article_count"]) is int and topic["article_count"] == 2
     assert isinstance(topic["first_seen_at"], datetime)
     assert isinstance(topic["last_updated_at"], datetime)
+
+
+def test_preprocessor_keeps_jakarta_in_content_but_strips_datelines():
+    # Arrange
+    prep = IndonesianTextPreprocessor(use_stemming=True)
+    title_case_news = "Jakarta - Banjir merendam kawasan Jakarta Selatan sejak dini hari."
+    caps_news = "JAKARTA SELATAN — Pemerintah DKI Jakarta meninjau tanggul Kali Pesanggrahan."
+
+    # Act
+    stripped_a = prep.strip_portal_boilerplate(title_case_news)
+    stripped_b = prep.strip_portal_boilerplate(caps_news)
+    tokens_a = prep.preprocess(title_case_news).split()
+    tokens_b = prep.preprocess(caps_news).split()
+
+    # Assert: leading dateline stripped, entity 'jakarta' inside article body preserved
+    assert stripped_a.startswith("Banjir")
+    assert stripped_b.startswith("Pemerintah")
+    assert "jakarta" in tokens_a
+    assert "jakarta" in tokens_b
+
+
+def test_unmatched_singleton_not_double_counted_in_doc_freqs():
+    # Arrange
+    clusterer = TopicClusterer(similarity_threshold=0.60, min_cluster_size=2, title_weight=3)
+    batch1 = [
+        _make_article(
+            "a1",
+            "Bank Indonesia Tahan Suku Bunga Acuan",
+            "Bank Indonesia mempertahankan suku bunga acuan demi stabilitas rupiah.",
+        ),
+        _make_article(
+            "a2",
+            "Suku Bunga Acuan Ditahan Bank Indonesia",
+            "Bank Indonesia menahan suku bunga acuan menjaga nilai tukar.",
+        ),
+        _make_article(
+            "b1",
+            "Vale Operasikan Pabrik Nikel HPAL Sulawesi",
+            "Vale mengoperasikan pabrik nikel HPAL baru berkapasitas besar di Sulawesi.",
+        ),
+    ]
+
+    # Act Batch 1: b1 stays unmatched singleton
+    res1 = clusterer.cluster_articles(batch1, active_topics=[])
+    assert res1.unmatched_article_keys == ["b1"]
+    nikel_idx = clusterer.vectorizer.term_to_idx["nikel"]
+    assert clusterer.vectorizer.total_docs == 3
+    assert clusterer.vectorizer.doc_freqs[nikel_idx] == 1
+
+    # Act Batch 2: re-feed singleton b1 alongside unrelated singleton c1
+    batch2 = [
+        batch1[2],
+        _make_article(
+            "c1",
+            "Peluncuran Satelit Cuaca Nasional Sukses",
+            "Satelit cuaca nasional diluncurkan dari stasiun peluncuran luar angkasa.",
+        ),
+    ]
+    res2 = clusterer.cluster_articles(batch2, active_topics=res1.new_topics)
+    assert clusterer.vectorizer.total_docs == 4
+    assert clusterer.vectorizer.doc_freqs[nikel_idx] == 1
+
+    # Act Batch 3: reload state and match b1 with new article b2
+    reloaded = TopicClusterer(
+        similarity_threshold=0.60,
+        min_cluster_size=2,
+        title_weight=3,
+        vectorizer=IncrementalTfidfVectorizer.from_state(res2.vocabulary_state),
+    )
+    b2 = _make_article(
+        "b2",
+        "Pabrik Nikel HPAL Sulawesi Mulai Dioperasikan Vale",
+        "Pabrik nikel HPAL Sulawesi mulai dioperasikan oleh Vale Indonesia.",
+    )
+    res3 = reloaded.cluster_articles([batch1[2], b2], active_topics=res1.new_topics)
+
+    assert reloaded.vectorizer.total_docs == 5
+    assert reloaded.vectorizer.doc_freqs[reloaded.vectorizer.term_to_idx["nikel"]] == 2
+    assert res3.article_topic_assignments["b1"] == res3.article_topic_assignments["b2"]
+
+
+def test_vocabulary_saturation_and_rebuild_active_state():
+    # Arrange: small max_features=10 so unused archived topic saturates vocabulary
+    prep = IndonesianTextPreprocessor(use_stemming=False)
+    clusterer = TopicClusterer(
+        similarity_threshold=0.50,
+        min_cluster_size=2,
+        max_features=10,
+        title_weight=1,
+        preprocessor=prep,
+    )
+    batch = [
+        _make_article("act1", "sawit ekspor", "biodiesel sawit ekspor"),
+        _make_article("act2", "ekspor sawit", "sawit biodiesel ekspor"),
+        _make_article("arc1", "satelit roket orbit", "stasiun antariksa peluncuran meteor"),
+        _make_article("arc2", "roket satelit orbit", "antariksa stasiun peluncuran meteor"),
+    ]
+    res = clusterer.cluster_articles(
+        batch, batch_time=datetime(2026, 11, 20, 8, 0, tzinfo=timezone.utc)
+    )
+    assert len(res.new_topics) == 2
+    assert clusterer.vectorizer.is_saturated(0.95)
+
+    active_topic = next(t for t in res.new_topics if "sawit" in t["keywords"])
+    active_articles = [
+        {**batch[0], "topic_id": active_topic["topic_id"]},
+        {**batch[1], "topic_id": active_topic["topic_id"]},
+    ]
+
+    # Act: rebuild state strictly from active topic and its articles
+    rebuilt_topics, new_state = clusterer.rebuild_active_state(
+        active_articles, [active_topic]
+    )
+
+    # Assert: vocabulary shrunk to active terms only and centroid re-normalized cleanly
+    assert len(rebuilt_topics) == 1
+    assert not clusterer.vectorizer.is_saturated(0.95)
+    assert new_state["total_docs"] == 2
+    assert set(new_state["terms"]) == {"biodiesel", "ekspor", "sawit"}
+    rebuilt_vec = np.asarray(rebuilt_topics[0]["centroid_vector"], dtype=np.float64)
+    assert rebuilt_vec.shape == (len(new_state["terms"]),)
+    assert math.isclose(float(np.linalg.norm(rebuilt_vec)), 1.0, rel_tol=1e-6)
+
+
+def test_bigram_mode_extracts_phrases():
+    # Arrange
+    clusterer = TopicClusterer(
+        similarity_threshold=0.35,
+        min_cluster_size=2,
+        title_weight=2,
+        ngram_max=2,
+    )
+    articles = [
+        _make_article(
+            "bg1",
+            "Komisi III Bahas RUU Perampasan Aset",
+            "Pembahasan perampasan aset terus dikaji oleh anggota parlemen.",
+        ),
+        _make_article(
+            "bg2",
+            "RUU Perampasan Aset Masuk Agenda Komisi III",
+            "Pengaturan perampasan aset menjadi prioritas legislasi nasional.",
+        ),
+    ]
+
+    # Act
+    res = clusterer.cluster_articles(articles, active_topics=[])
+
+    # Assert
+    assert len(res.new_topics) == 1
+    keywords = res.new_topics[0]["keywords"]
+    assert any(" " in kw for kw in keywords)
+    assert any("perampasan aset" in kw.lower() for kw in keywords)
+    # Unigrams already covered by higher/tied bigram phrases are skipped cleanly
+    assert "perampasan" not in keywords
+    assert "aset" not in keywords
+
+
+def test_sequential_matches_same_topic_updates_centroid_matrix_correctly():
+    # Arrange
+    clusterer = TopicClusterer(similarity_threshold=0.50, min_cluster_size=2, title_weight=1)
+    init_articles = [
+        _make_article("m1", "inflasi pangan", "inflasi harga pangan beras stabil"),
+        _make_article("m2", "harga pangan", "inflasi harga beras pangan terjaga"),
+    ]
+    res1 = clusterer.cluster_articles(
+        init_articles, batch_time=datetime(2026, 11, 20, 6, 0, tzinfo=timezone.utc)
+    )
+    active_topic = res1.new_topics[0]
+
+    # Three matching articles in one batch updating the exact same topic sequentially
+    batch2 = [
+        _make_article(
+            "m3",
+            "inflasi beras",
+            "inflasi harga pangan beras nasional terkendali",
+            published_at=datetime(2026, 11, 20, 7, 0, tzinfo=timezone.utc),
+        ),
+        _make_article(
+            "m4",
+            "pangan stabil",
+            "inflasi harga beras pangan daerah terjaga",
+            published_at=datetime(2026, 11, 20, 8, 0, tzinfo=timezone.utc),
+        ),
+        _make_article(
+            "m5",
+            "beras nasional",
+            "inflasi harga pangan beras pasar stabil",
+            published_at=datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc),
+        ),
+    ]
+
+    # Act
+    res2 = clusterer.cluster_articles(
+        batch2,
+        active_topics=[active_topic],
+        batch_time=datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc),
+    )
+
+    # Assert
+    assert len(res2.article_topic_assignments) == 3
+    assert len(res2.updated_topics) == 1
+    upd = res2.updated_topics[0]
+    assert upd["article_count"] == 5
+    assert upd["last_updated_at"] == datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)
+    assert math.isclose(float(np.linalg.norm(upd["centroid_vector"])), 1.0, rel_tol=1e-6)

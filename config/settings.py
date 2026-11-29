@@ -48,13 +48,19 @@ class Settings(BaseSettings):
     }
 
     # NLP CLUSTERING CONFIGURATION (Phase 2)
-    NLP_SIMILARITY_THRESHOLD: float = 0.60
+    NLP_SIMILARITY_THRESHOLD: float = 0.35
     NLP_MIN_CLUSTER_SIZE: int = 2
     NLP_TOP_KEYWORDS: int = 8
     NLP_LABEL_KEYWORDS: int = 2
     NLP_MAX_FEATURES: int = 5000
     NLP_TITLE_WEIGHT: int = 3
     NLP_USE_STEMMING: bool = True
+    NLP_NGRAM_MAX: int = 1
+    NLP_VOCAB_REBUILD_RATIO: float = 0.95
+    NLP_LOOKBACK_HOURS: int = 48
+    NLP_ARCHIVE_AFTER_HOURS: int = 48
+    TREND_RECENT_WINDOW_HOURS: int = 6
+    TREND_BASELINE_WINDOW_HOURS: int = 24
 
     class Config:
         env_file = ".env"

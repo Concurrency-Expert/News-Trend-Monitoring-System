@@ -1,75 +1,69 @@
-# News Trend Monitoring System — Phase 2: NLP Engine
+# News Trend Monitoring System
 
-Kami merancang modul NLP pada Phase 2 ini sebagai mesin klasterisasi berita Indonesia berbasis TF-IDF yang deterministik tanpa ketergantungan LLM. Pendekatan ini kami pilih agar sistem mampu mengelompokkan artikel dari Detik, Republika, CNBC Indonesia, dan Kompas secara cepat, hemat komputasi, dan reproduksibel. Seluruh hasil klasterisasi mengacu langsung pada schema collection `ARTICLES` dan `TOPICS` di MongoDB.
+Sistem monitoring tren berita Indonesia lintas portal (Detik, Republika, CNBC Indonesia, dan Kompas) berbasis pipeline ingestion terstruktur, mesin klasterisasi NLP TF-IDF inkremental deterministik, penyimpanan MongoDB, serta penjadwalan batch Airflow.
 
-## Alur Kerja Modul NLP
+## Arsitektur & Alur Sistem
 
-Sebelum membentuk vektor fitur, kami membersihkan teks berita mentah melalui `IndonesianTextPreprocessor` dan daftar `MEDIA_STOPWORDS` pada `src/analytics/text_preprocessor.py`. Modul ini menghapus suffix judul portal, timestamp Kompas, tagline iklan, serta dateline media di awal baris sebelum menyaring stopword PySastrawi dan istilah khas jurnalistik. Proses penyaringan kami jalankan sebelum dan sesudah stemming ber-cache (`_stem_cache`), sambil mencatat pasangan normalized term dan surface token agar penamaan topik nanti tetap natural.
+1. **Phase 1 — Ingestion (`src/ingestion/`):** Mengambil artikel terbaru lewat RSS feed dan index scraper per portal, melakukan canonicalization serta deduplikasi berbasis `url_hash` (SHA-256), membersihkan HTML noise, lalu menyimpan dokumen ke collection `articles` di MongoDB (`topic_id = None`).
+2. **Phase 2 — NLP Clustering (`src/analytics/`):**
+   - `IndonesianTextPreprocessor` (`src/analytics/text_preprocessor.py`) membersihkan suffix judul portal, timestamp Kompas, tagline iklan, dan dateline kota (Title Case maupun ALL-CAPS) tanpa membuang entitas nama kota di dalam isi berita, lalu melakukan penyaringan stopword PySastrawi + `MEDIA_STOPWORDS` dan stemming ber-cache.
+   - `IncrementalTfidfVectorizer` (`src/analytics/topic_clusterer.py`) memelihara vocabulary append-only (mendukung unigram dan bigram) beserta tracking `seen_doc_keys` agar singleton artikel yang belum terklaster tidak mengalami double-counting pada `doc_freqs` saat diproses ulang di batch berikutnya, serta menyediakan `is_saturated()` dan `rebuild()` untuk mencegah saturasi vocabulary dan IDF drift.
+   - `TopicClusterer` (`src/analytics/topic_clusterer.py`) mencocokkan artikel belum bertopik terhadap centroid topik `active` memakai cosine similarity dengan matrix centroid yang diperbarui in-place, lalu membentuk topik baru (`topik_YYYYMMDD_NNN`) melalui `AgglomerativeClustering` pada sisa artikel yang memenuhi `min_cluster_size`.
+3. **Phase 3 — Persistence, Trend Scoring, & Orchestration:**
+   - `NewsRepository` (`src/database/repository.py`) mengelola query berbatas lookback window, bulk write untuk assignment artikel dan dokumen topik (`TopicDocument`, `VocabularyStateDocument` pada `src/api/schemas.py`), pengarsipan topik usang, serta penyimpanan state vectorizer di collection `nlp_state`.
+   - `TrendCalculator` (`src/analytics/trend_calculator.py`) menghitung `velocity` (rasio laju window terbaru vs baseline dengan Laplace smoothing), keragaman lintas portal (`portal_count`, `portals`), recency decay eksponensial, dan `trend_score`.
+   - `NewsAnalyticsPipeline` (`src/analytics/pipeline.py`) dan Airflow DAG `news_analytics_pipeline` (`airflow/dags/news_analytics_dag.py`) mengorkestrasi seluruh siklus batch: archive topik lama -> rebuild vocabulary jika jenuh -> klasterisasi -> persist ke MongoDB -> hitung skor tren.
 
-Untuk memproses berita secara bertahap per jadwal batch, kami membangun `IncrementalTfidfVectorizer` di `src/analytics/topic_clusterer.py`. Kami mempertahankan vocabulary append-only hingga batas `max_features` sambil menghitung sublinear TF, smoothed IDF global, dan L2 normalization. Kami juga menyediakan `export_state()` dan `from_state()` untuk menyimpan statistik frekuensi dokumen antar batch, ditambah metode `align_vector()` berbasis zero-padding agar dimensi `centroid_vector` topik lama tetap selaras saat kosakata baru masuk.
-
-Pada tahap klasterisasi di `TopicClusterer`, kami hanya mengambil artikel yang belum memiliki `topic_id` (`topic_id = None`) dan topik dengan `status = "active"`, lalu mengurutkan batch secara deterministik berdasarkan waktu terbit dan kunci artikel. Setiap vektor artikel kami bandingkan terhadap centroid aktif menggunakan cosine similarity dengan ambang batas default `0.60`. Jika cocok, artikel langsung terhubung ke topik tersebut dan centroid diperbarui melalui rata-rata berbobot yang dinormalisasi ulang ke norma L2.
-
-Artikel yang tidak cocok dengan topik aktif kami kelompokkan lebih lanjut memakai `AgglomerativeClustering(metric="cosine", linkage="average")`. Kami mewajibkan ukuran klaster minimal dua artikel agar topik baru terbentuk dengan identitas `topik_YYYYMMDD_NNN`, sementara artikel singleton dibiarkan unmatched agar berpeluang bergabung pada batch berikutnya. Setiap topik baru otomatis kami beri dua kata label dari bobot TF-IDF tertinggi menggunakan surface token paling sering muncul.
-
-## Struktur Berkas dan Konfigurasi
+## Struktur Berkas Utama
 
 | Berkas | Peran Utama |
 | :--- | :--- |
-| `config/settings.py` | Menyimpan parameter default konfigurasi `NLP_*` |
-| `src/analytics/text_preprocessor.py` | Membersihkan boilerplate portal, stopword media, dan stemming PySastrawi |
-| `src/analytics/topic_clusterer.py` | Mengelola TF-IDF incremental, centroid matching, discovery, dan auto-labeling |
-| `src/analytics/__init__.py` | Mengekspor API utama modul NLP untuk dipakai oleh layer lain |
-| `tests/test_clustering.py` | Berisi 9 unit test dan integration test untuk verifikasi Phase 2 |
+| `config/settings.py` | Menyimpan konfigurasi MongoDB, HTTP scraper, `NLP_*`, dan `TREND_*` |
+| `src/api/schemas.py` | Mendefinisikan schema Pydantic `ArticleDocument`, `TopicDocument`, dan `VocabularyStateDocument` |
+| `src/database/mongo_client.py` | Koneksi MongoDB serta inisialisasi index collection `articles`, `topics`, dan `nlp_state` |
+| `src/database/repository.py` | Layer persistence MongoDB berbasis bulk write untuk artikel, topik, dan state NLP |
+| `src/analytics/text_preprocessor.py` | Pembersihan boilerplate portal, dateline, stopword media, dan stemming PySastrawi |
+| `src/analytics/topic_clusterer.py` | TF-IDF inkremental (deduplikasi DF + rebuild), centroid matching, discovery, dan auto-labeling |
+| `src/analytics/trend_calculator.py` | Deteksi topik usang dan perhitungan `velocity`, `portal_count`, serta `trend_score` |
+| `src/analytics/pipeline.py` | Orchestrator batch end-to-end (`NewsAnalyticsPipeline`) |
+| `src/analytics/calibration.py` | Utilitas sweep offline untuk kalibrasi threshold similarity dan n-gram pada data nyata |
+| `airflow/dags/news_analytics_dag.py` | Definisi DAG Airflow terjadwal setiap 30 menit untuk pipeline analytics |
 
-Seluruh parameter default dapat disesuaikan melalui class `Settings` di `config/settings.py`:
+## Konfigurasi Default (`config/settings.py`)
 
 | Parameter | Nilai Default | Fungsi |
 | :--- | :---: | :--- |
-| `NLP_SIMILARITY_THRESHOLD` | `0.60` | Ambang batas minimum cosine similarity untuk pencocokan dan klasterisasi |
+| `NLP_SIMILARITY_THRESHOLD` | `0.35` | Ambang batas cosine similarity untuk matching dan klasterisasi berita multi-portal |
 | `NLP_MIN_CLUSTER_SIZE` | `2` | Jumlah minimum artikel untuk membentuk topik baru |
 | `NLP_TOP_KEYWORDS` | `8` | Jumlah kata kunci representatif yang disimpan pada dokumen topik |
-| `NLP_LABEL_KEYWORDS` | `2` | Jumlah kata penyusun label topik otomatis |
-| `NLP_MAX_FEATURES` | `5000` | Kapasitas maksimum ukuran vocabulary TF-IDF incremental |
+| `NLP_LABEL_KEYWORDS` | `2` | Jumlah keyword penyusun label topik otomatis |
+| `NLP_MAX_FEATURES` | `5000` | Kapasitas maksimum ukuran vocabulary TF-IDF inkremental |
 | `NLP_TITLE_WEIGHT` | `3` | Faktor pengali bobot token judul relatif terhadap isi berita |
 | `NLP_USE_STEMMING` | `True` | Mengaktifkan atau menonaktifkan stemming PySastrawi saat preprocessing |
+| `NLP_NGRAM_MAX` | `1` | Ukuran n-gram maksimum (`1` untuk unigram, `2` untuk unigram + bigram) |
+| `NLP_VOCAB_REBUILD_RATIO` | `0.95` | Rasio saturasi vocabulary untuk memicu rebuild otomatis dari artikel aktif |
+| `NLP_LOOKBACK_HOURS` | `48` | Jendela waktu penarikan artikel unassigned (`topic_id = None`) |
+| `NLP_ARCHIVE_AFTER_HOURS` | `48` | Batas inaktivitas sebelum topik `active` otomatis diarsipkan |
+| `TREND_RECENT_WINDOW_HOURS` | `6` | Window terbaru untuk menghitung laju artikel saat ini |
+| `TREND_BASELINE_WINDOW_HOURS` | `24` | Window pembanding untuk menghitung akselerasi (`velocity`) topik |
 
-## Contoh Penggunaan dan Pengujian
+## Pengujian & Kalibrasi (`.venv`)
 
-Kami merancang antarmuka `TopicClusterer.cluster_articles()` agar tidak terikat langsung pada koneksi database, sehingga mudah diuji secara terisolasi maupun dipanggil dari Airflow DAG. Potongan kode berikut memperlihatkan cara menjalankan satu siklus klasterisasi sekaligus menyimpan state vocabulary untuk batch selanjutnya:
-
-```python
-from datetime import datetime, timezone
-from src.analytics import IncrementalTfidfVectorizer, TopicClusterer
-
-clusterer = TopicClusterer()
-articles = [
-    {
-        "url_hash": "hash_detik_01",
-        "title": "IHSG Ditutup Merah di Sesi I Imbas Saham Big Caps",
-        "clean_text": "Indeks Harga Saham Gabungan melemah akibat tekanan saham big caps.",
-        "published_at": datetime(2026, 11, 19, 6, 5, tzinfo=timezone.utc),
-        "topic_id": None,
-    },
-    {
-        "url_hash": "hash_cnbc_02",
-        "title": "Saham Big Caps Tekan IHSG Hingga Merah di Sesi I",
-        "clean_text": "Penurunan saham big caps menekan IHSG pada penutupan sesi pertama.",
-        "published_at": datetime(2026, 11, 19, 6, 20, tzinfo=timezone.utc),
-        "topic_id": None,
-    },
-]
-
-result = clusterer.cluster_articles(articles, active_topics=[])
-print(result.article_topic_assignments)
-print(result.new_topics[0]["label"])
-
-# Memuat kembali vectorizer dengan state yang tersimpan untuk batch berikutnya
-next_vectorizer = IncrementalTfidfVectorizer.from_state(result.vocabulary_state)
-```
-
-Kami menguji seluruh alur preprocessing, alignment dimensi lintas batch, promosi singleton, konsistensi urutan, serta kesesuaian schema dokumen `TOPICS` lewat perintah berikut:
+Jalankan seluruh unit test dan integration test melalui virtual environment proyek:
 
 ```bash
-pytest -v tests/test_clustering.py
+.\.venv\Scripts\pytest.exe -v tests/test_clustering.py tests/test_analytics_pipeline.py
+```
+
+Untuk menjalankan kalibrasi threshold terhadap sampel berita asli dari MongoDB atau snapshot JSON:
+
+```bash
+.\.venv\Scripts\python.exe -m src.analytics.calibration --mongo --limit 200
+.\.venv\Scripts\python.exe -m src.analytics.calibration --json path\to\articles.json
+```
+
+Untuk mengeksekusi satu siklus batch analytics langsung terhadap MongoDB:
+
+```bash
+.\.venv\Scripts\python.exe -m src.analytics.pipeline
 ```
