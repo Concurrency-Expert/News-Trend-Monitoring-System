@@ -11,6 +11,8 @@ The active branch has no running API or ingestion/analytics worker. Once those c
 The display offers Light, Dark, and System themes. The choice is saved in browser local storage; System follows the device's color preference. The chart redraws when the effective theme changes.
 The header clock updates every second in WIB (Asia/Jakarta); article dates, filters, and chart buckets remain in UTC.
 
+Submitting the date/media filter and resetting it fetches a Django HTML fragment, updates the dashboard and chart without a page reload, and keeps the filter in browser history. The form and reset link still work as normal navigation when JavaScript is unavailable.
+
 ## Testing the unmerged team snapshots
 
 Run dashboard unit tests and the MongoDB smoke test inside Compose:
@@ -20,7 +22,7 @@ docker compose exec -T dashboard python manage.py test tests
 docker compose exec -T dashboard python tests/integration_check.py
 ```
 
-With Node.js installed locally, run `node src/dashboard/tests/test_theme.cjs` to check the Light/Dark/System selector and saved preference.
+With Node.js installed locally, run `node src/dashboard/tests/test_theme.cjs` for the theme selector and `node src/dashboard/tests/test_overview_ajax.cjs` for filtering, reset, chart redraw, and browser history.
 
 `tests/integration_docs_check.py` runs the actual ingestion and NLP code from `docs/ingestion` and `docs/nlp` against a disposable MongoDB database, then checks the dashboard query layer. It stubs only the external RSS and article HTTP responses, so it does not make news-site requests. From the repository root, with MongoDB on port 27018:
 

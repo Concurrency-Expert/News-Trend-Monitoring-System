@@ -76,7 +76,7 @@ button, a, input, select { -webkit-tap-highlight-color: transparent; }
 .shell { width: min(calc(100% - 72px), 1380px); margin-inline: auto; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-.site-header { background: var(--page); }
+.site-header { position: sticky; top: 0; z-index: 100; background: var(--page); }
 .nav {
   min-height: 90px;
   display: flex;
@@ -135,6 +135,8 @@ button, a, input, select { -webkit-tap-highlight-color: transparent; }
 .filter-label { min-height: 20px; display: flex; align-items: center; gap: 9px; }
 .filters input, .filters select { width: 100%; height: 50px; padding: 0 14px; color: var(--ink); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 9px; font-size: 14px; font-weight: 400; }
 .filters input:hover, .filters select:hover { border-color: var(--teal); }
+.filter-feedback { position: fixed; right: 20px; bottom: 20px; z-index: 200; margin: 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--surface); box-shadow: var(--shadow); font-size: 13px; }
+.filter-feedback[hidden] { display: none; }
 .primary-button { display: inline-flex; align-items: center; justify-content: space-between; gap: 30px; min-width: 132px; height: 50px; padding: 0 16px; border: 0; border-radius: 9px; color: #fff; background: #257c73; cursor: pointer; font-size: 13px; font-weight: 800; }
 .primary-button:hover { background: #1b665e; }
 .primary-button span { font-size: 18px; font-weight: 400; }

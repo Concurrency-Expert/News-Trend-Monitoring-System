@@ -1,4 +1,4 @@
-{% extends 'monitor/base.html' %}
+{% extends base_template %}
 {% load static %}
 {% block header_date %}
 <div class="nav-date"><time class="header-date" datetime="{{ day|date:'Y-m-d' }}">{{ day|date:'d M Y' }} UTC</time></div>
@@ -95,5 +95,8 @@
   </table></div>
 </section>
 {% if latest %}<p class="updated">Pembaruan artikel terakhir: {{ latest|date:'d M Y H:i' }} UTC</p>{% endif %}
+{% if not fragment %}
 <script src="{% static 'monitor/chart.js' %}" defer></script>
+<script src="{% static 'monitor/overview.js' %}" defer></script>
+{% endif %}
 {% endblock %}

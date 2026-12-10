@@ -40,6 +40,27 @@ class DashboardTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "MongoDB belum dapat dihubungi")
 
+    @patch("monitor.views.load_overview")
+    def test_ajax_filter_returns_only_updated_dashboard_content(self, load):
+        load.return_value = {
+            "day": date(2026, 12, 9), "source": "Kompas.com", "sources": ["Kompas.com"],
+            "total": 2, "has_daily_stats": False, "latest": datetime(2026, 12, 10, tzinfo=timezone.utc),
+            "chart": [{"date": "2026-12-09", "count": 2}], "ranked": [],
+            "cards": build_kpi_cards(2, [], False),
+        }
+        response = self.client.get(
+            "/?date=2026-12-09&source=Kompas.com",
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(response.status_code, 200)
+        load.assert_called_once_with(date(2026, 12, 9), "Kompas.com")
+        self.assertContains(response, 'id="overview-fragment"')
+        self.assertContains(response, 'data-day="2026-12-09"')
+        self.assertContains(response, 'value="2026-12-09"')
+        self.assertContains(response, '"count": 2', html=False)
+        self.assertNotContains(response, "<html")
+        self.assertNotContains(response, 'src="/static/monitor/chart.js"')
+
     @patch("monitor.views.load_topic")
     def test_topic_detail_links_to_source(self, load):
         load.return_value = {"topic": {"label": "Energi bersih"}, "articles": [

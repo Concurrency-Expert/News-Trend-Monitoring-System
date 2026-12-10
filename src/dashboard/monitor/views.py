@@ -2,6 +2,7 @@ from datetime import date
 
 from django.http import Http404
 from django.shortcuts import render
+from django.views.decorators.vary import vary_on_headers
 from pymongo.errors import PyMongoError
 from components.kpi_cards import build_kpi_cards
 
@@ -18,6 +19,7 @@ def _filters(request):
     return day, source
 
 
+@vary_on_headers("X-Requested-With")
 def overview(request):
     day, source = _filters(request)
     try:
@@ -25,6 +27,9 @@ def overview(request):
         data["error"] = ""
     except PyMongoError:
         data = {"day": day or date.today(), "source": source, "sources": [], "ranked": [], "chart": [], "cards": build_kpi_cards(None, [], False), "total": None, "latest": None, "has_daily_stats": False, "error": "MongoDB belum dapat dihubungi. Periksa layanan dan coba muat ulang halaman."}
+    fragment = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    data["base_template"] = "monitor/overview_fragment.html" if fragment else "monitor/base.html"
+    data["fragment"] = fragment
     return render(request, "monitor/overview.html", data)
 
 
