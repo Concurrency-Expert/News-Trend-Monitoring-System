@@ -1,79 +1,99 @@
 {% extends 'monitor/base.html' %}
 {% load static %}
+{% block header_date %}
+<div class="nav-date"><time class="header-date" datetime="{{ day|date:'Y-m-d' }}">{{ day|date:'d M Y' }} UTC</time></div>
+{% endblock %}
 {% block content %}
-<section class="hero">
-  <p class="eyebrow">DASHBOARD ANALITIK</p>
-  <h1>Tren berita, dalam satu pandangan.</h1>
-  <p>Pantau volume liputan, keragaman media, dan topik yang berkembang.</p>
+<section class="hero" aria-labelledby="page-title">
+  <div class="hero-copy">
+    <span class="eyebrow-pill"><span class="eyebrow-dot"></span>PANTAUAN BERITA</span>
+    <h1 id="page-title">News Trend<br>Monitoring <em>System.</em></h1>
+    <p class="hero-description">Lihat volume liputan, keragaman media, dan pergerakan topik berita Indonesia dalam satu tampilan.</p>
+    <div class="hero-status"><span class="status-dot" aria-hidden="true"></span>{% if error %}Koneksi data terganggu{% elif latest %}Data berita tersedia{% else %}Menunggu data berita{% endif %}</div>
+  </div>
+  <div class="hero-visual" aria-label="Ringkasan periode data">
+    <div class="visual-header"><span>MONITOR / 01</span><span aria-hidden="true">↗</span></div>
+    <svg class="hero-art" viewBox="0 0 440 218" aria-hidden="true" focusable="false">
+      <rect class="art-soft" x="20" y="34" width="400" height="160" rx="17"/>
+      <path class="art-grid" d="M46 164H395M46 127H395M46 90H395M46 53H395"/>
+      <rect class="art-bar art-bar-a" x="77" y="123" width="38" height="41" rx="7"/>
+      <rect class="art-bar art-bar-b" x="142" y="104" width="38" height="60" rx="7"/>
+      <rect class="art-bar art-bar-a" x="207" y="72" width="38" height="92" rx="7"/>
+      <rect class="art-bar art-bar-b" x="272" y="89" width="38" height="75" rx="7"/>
+      <rect class="art-bar art-bar-a" x="337" y="55" width="38" height="109" rx="7"/>
+      <path class="art-line" d="M96 107L161 83L226 49L291 69L356 35"/>
+      <circle class="art-point" cx="96" cy="107" r="6"/><circle class="art-point" cx="161" cy="83" r="6"/>
+      <circle class="art-point" cx="226" cy="49" r="6"/><circle class="art-point" cx="291" cy="69" r="6"/>
+      <circle class="art-point" cx="356" cy="35" r="6"/>
+    </svg>
+    <div class="visual-footer"><span>ARTIKEL TERBARU</span>
+      <strong>{% if latest %}{{ latest|date:'d M Y H:i' }} UTC{% else %}Belum tersedia{% endif %}</strong>
+    </div>
+  </div>
 </section>
-<form class="filters" method="get">
-  <label>Tanggal
-    <input type="date" name="date" value="{{ day|date:'Y-m-d' }}">
-  </label>
-  <label>Media
-    <select name="source">
-      <option value="">Semua media</option>
-      {% for item in sources %}
-      <option value="{{ item }}" {% if source == item %}selected{% endif %}>
-        {{ item }}
-      </option>
-      {% endfor %}
-    </select>
-  </label>
-  <button type="submit">Terapkan</button>
-  <a href="{% url 'overview' %}">Atur ulang</a>
-</form>
-{% if error %}
-<div class="notice error" role="alert">{{ error }}</div>
-{% elif not latest %}
-<div class="notice">Belum ada artikel. Jalankan pipeline ingestion.</div>
-{% elif total == 0 %}
-<div class="notice">Tidak ada artikel untuk filter ini.</div>
-{% endif %}
-<div class="kpis">
-  {% for card in cards %}
-  <div class="card"><span>{{ card.label }}</span>
-    <strong>{{ card.value|default_if_none:'-' }}</strong>
-    <small>{{ card.hint }}</small></div>
-  {% endfor %}
-</div>
-<section class="panel">
-  <div class="section-head"><div>
-    <p class="eyebrow">AKTIVITAS</p><h2>Volume artikel 7 hari</h2>
-  </div><span>Artikel per hari (UTC)</span></div>
-  <div class="chart-wrap"><canvas id="volume-chart" role="img"
-    aria-label="Grafik volume artikel tujuh hari"></canvas></div>
+
+<section class="filter-section" aria-label="Filter berita">
+  <div class="filter-heading"><span class="section-index">01 / FILTER</span><strong>Atur tampilan data</strong></div>
+  <form class="filters" method="get">
+    <label><span class="filter-label">Tanggal pantauan (UTC)</span>
+      <input type="date" name="date" value="{{ day|date:'Y-m-d' }}"></label>
+    <label><span class="filter-label">Media</span>
+      <select name="source">
+        <option value="">Semua media</option>
+        {% for item in sources %}<option value="{{ item }}" {% if source == item %}selected{% endif %}>{{ item }}</option>{% endfor %}
+      </select>
+    </label>
+    <button class="primary-button" type="submit">Terapkan <span aria-hidden="true">→</span></button>
+    <a class="reset-link" href="{% url 'overview' %}">Atur ulang</a>
+  </form>
+</section>
+
+{% if error %}<div class="notice error" role="alert">{{ error }}</div>
+{% elif not latest %}<div class="notice">Belum ada artikel di database. Jalankan pipeline ingestion untuk mulai menampilkan data.</div>
+{% elif total == 0 %}<div class="notice">Tidak ada artikel untuk tanggal dan media yang dipilih.</div>{% endif %}
+
+<section class="summary-section" aria-labelledby="summary-title">
+  <div class="section-heading"><div><span class="section-index">02 / RINGKASAN</span><h2 id="summary-title">Angka utama</h2></div><span>Periode {{ day|date:'d M Y' }} · UTC</span></div>
+  <div class="kpis">
+    {% for card in cards %}
+    <div class="kpi-card">
+      <div class="kpi-top"><span class="kpi-icon" aria-hidden="true">0{{ forloop.counter }}</span><span class="kpi-arrow" aria-hidden="true">↗</span></div>
+      <span class="kpi-label">{{ card.label }}</span>
+      <strong class="kpi-value">{{ card.value|default_if_none:'—' }}</strong>
+      <small>{{ card.hint }}</small>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel chart-panel" aria-labelledby="chart-title">
+  <div class="section-heading panel-heading"><div><span class="section-index">03 / AKTIVITAS</span><h2 id="chart-title">Volume artikel</h2></div><span class="panel-tag">7 HARI TERAKHIR</span></div>
+  <p class="section-description">Jumlah artikel yang terbit per hari untuk filter yang dipilih.</p>
+  <div class="chart-wrap"><canvas id="volume-chart" role="img" aria-label="Grafik volume artikel tujuh hari" tabindex="0"></canvas><div id="chart-tooltip" class="chart-tooltip" hidden></div></div>
   <div id="chart-labels" class="chart-labels"></div>
+  <ul class="sr-only">{% for point in chart %}<li>{{ point.date }}: {{ point.count }} artikel</li>{% endfor %}</ul>
   {{ chart|json_script:'chart-data' }}
 </section>
-<section class="panel">
-  <div class="section-head"><div>
-    <p class="eyebrow">TOPIK</p><h2>Peringkat topik</h2>
-  </div><span>{% if has_daily_stats %}Growth harian{% else %}Skor tren terkini bila tersedia{% endif %}</span></div>
+
+<section class="panel ranking-panel" aria-labelledby="ranking-title">
+  <div class="section-heading panel-heading"><div><span class="section-index">04 / TOPIK</span><h2 id="ranking-title">Peringkat topik</h2></div><span class="panel-tag">{% if has_daily_stats %}GROWTH HARIAN{% else %}SKOR TREN TERKINI{% endif %}</span></div>
+  <p class="section-description">Pilih topik untuk melihat artikel dari media sumber.</p>
   <div class="table-wrap"><table>
-    <thead><tr><th>Topik</th><th>Artikel</th><th>Media</th>
-      <th>{% if has_daily_stats %}Growth{% else %}Skor tren terkini{% endif %}</th><th></th>
-    </tr></thead>
+    <thead><tr><th scope="col">Topik</th><th scope="col">Artikel</th><th scope="col">Media</th><th scope="col">{% if has_daily_stats %}Growth{% else %}Skor tren{% endif %}</th><th scope="col"><span class="sr-only">Rincian</span></th></tr></thead>
     <tbody>
       {% for topic in ranked %}
       <tr>
-        <td><a class="topic" href="{% url 'topic_detail' topic.id %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}">{{ topic.label }}</a>
-          <small>{{ topic.keywords|join:', ' }}</small>
-          {% if topic.partial_baseline %}<small>Baseline parsial</small>{% endif %}</td>
-        <td>{{ topic.count }}</td><td>{{ topic.media_count }}</td>
-        <td>{% if has_daily_stats %}
-          {% if topic.growth != None %}{{ topic.growth|floatformat:1 }}%{% else %}-{% endif %}
-          {% else %}
-          {% if topic.score != None %}{{ topic.score|floatformat:2 }}{% else %}-{% endif %}
-          {% endif %}</td>
-        <td><a href="{% url 'topic_detail' topic.id %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}">Artikel &rarr;</a></td>
+        <td class="topic-cell" data-label="Topik"><a class="topic-name" href="{% url 'topic_detail' topic.id %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}">{{ topic.label }}</a>
+          {% if topic.keywords %}<small>{{ topic.keywords|join:', ' }}</small>{% endif %}
+          {% if topic.partial_baseline %}<small class="partial-label">Baseline parsial</small>{% endif %}</td>
+        <td data-label="Artikel">{{ topic.count }}</td><td data-label="Media">{{ topic.media_count }}</td>
+        <td data-label="{% if has_daily_stats %}Growth{% else %}Skor tren{% endif %}" class="metric-cell">{% if has_daily_stats %}{% if topic.growth != None %}{{ topic.growth|floatformat:1 }}%{% else %}—{% endif %}{% else %}{% if topic.score != None %}{{ topic.score|floatformat:2 }}{% else %}—{% endif %}{% endif %}</td>
+        <td class="action-cell"><a href="{% url 'topic_detail' topic.id %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}">Lihat artikel <span aria-hidden="true">↗</span></a></td>
       </tr>
-      {% empty %}
-      <tr><td colspan="5" class="empty">Belum ada topik untuk periode ini.</td></tr>
-      {% endfor %}
+      {% empty %}<tr><td colspan="5" class="empty-row">Belum ada topik dengan artikel pada periode ini.</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </section>
-{% if latest %}<p class="updated">Artikel terbaru: {{ latest|date:'d M Y H:i' }} UTC</p>{% endif %}
+{% if latest %}<p class="updated">Pembaruan artikel terakhir: {{ latest|date:'d M Y H:i' }} UTC</p>{% endif %}
 <script src="{% static 'monitor/chart.js' %}" defer></script>
 {% endblock %}

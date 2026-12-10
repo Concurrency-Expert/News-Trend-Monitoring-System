@@ -8,6 +8,9 @@ The active branch has no running API or ingestion/analytics worker. Once those c
 
 `components/kpi_cards.py` prepares the four KPI values from query results. `components/charts.py` fills the seven-day volume series, including dates with no articles. The Django template renders the cards and `monitor/static/monitor/chart.js` draws the chart.
 
+The display offers Light, Dark, and System themes. The choice is saved in browser local storage; System follows the device's color preference. The chart redraws when the effective theme changes.
+The header clock updates every second in WIB (Asia/Jakarta); article dates, filters, and chart buckets remain in UTC.
+
 ## Testing the unmerged team snapshots
 
 Run dashboard unit tests and the MongoDB smoke test inside Compose:
@@ -16,6 +19,8 @@ Run dashboard unit tests and the MongoDB smoke test inside Compose:
 docker compose exec -T dashboard python manage.py test tests
 docker compose exec -T dashboard python tests/integration_check.py
 ```
+
+With Node.js installed locally, run `node src/dashboard/tests/test_theme.cjs` to check the Light/Dark/System selector and saved preference.
 
 `tests/integration_docs_check.py` runs the actual ingestion and NLP code from `docs/ingestion` and `docs/nlp` against a disposable MongoDB database, then checks the dashboard query layer. It stubs only the external RSS and article HTTP responses, so it does not make news-site requests. From the repository root, with MongoDB on port 27018:
 

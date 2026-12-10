@@ -1,21 +1,48 @@
 {% load static %}
 <!doctype html>
-<html lang="id">
-
+<html lang="id" data-theme="system">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>{% block title %}News Trend Monitor{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'monitor/style.css' %}">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}News Trend Monitor{% endblock %}</title>
+  <script>
+    try {
+      const savedTheme = localStorage.getItem('news-monitor-theme');
+      document.documentElement.dataset.theme =
+        ['light', 'dark', 'system'].includes(savedTheme) ? savedTheme : 'system';
+    } catch (_) { document.documentElement.dataset.theme = 'system'; }
+  </script>
+  <link rel="stylesheet" href="{% static 'monitor/style.css' %}">
+  <script src="{% static 'monitor/theme.js' %}" defer></script>
+  <script src="{% static 'monitor/clock.js' %}" defer></script>
 </head>
-
 <body>
-    <header>
-        <div class="shell nav"><a class="brand" href="{% url 'overview' %}"><b>N</b> News Trend
-                Monitor</a><span>Pemantauan berita Indonesia</span></div>
-    </header>
-    <main class="shell">{% block content %}{% endblock %}</main>
-    <footer class="shell">Data bersumber dari MongoDB · Semua tanggal menggunakan UTC</footer>
+  <header class="site-header">
+    <div class="shell nav">
+      <a class="brand" href="{% url 'overview' %}" aria-label="News Trend Monitor, beranda">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span>NEWS TREND <strong>MONITOR</strong></span>
+      </a>
+      <div class="nav-actions">
+        <span class="nav-caption">INDONESIA / BERITA</span>
+        {% block header_date %}{% endblock %}
+        <div class="live-clock" aria-label="Waktu sekarang di Jakarta">
+          <span class="clock-label">WIB / JAKARTA</span>
+          <time id="live-clock" class="clock-time">--:--:--</time>
+        </div>
+        <div class="theme-switcher" role="group" aria-label="Tema tampilan">
+          <button type="button" data-theme-option="light" aria-pressed="false">Light</button>
+          <button type="button" data-theme-option="dark" aria-pressed="false">Dark</button>
+          <button type="button" data-theme-option="system" aria-pressed="false">System</button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main class="shell">{% block content %}{% endblock %}</main>
+  <footer class="shell site-footer">
+    <span>NEWS TREND MONITOR</span>
+    <span>Made by Concurrency Expert · 2026</span>
+  </footer>
 </body>
-
 </html>
