@@ -1,0 +1,25 @@
+{% extends 'monitor/base.html' %}
+{% block title %}Detail topik - News Trend Monitor{% endblock %}
+{% block content %}
+<div class="detail-top">
+  <a href="{% url 'overview' %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}">&larr; Kembali ke dashboard</a>
+  <p class="eyebrow">RINCIAN TOPIK - {{ day|date:'d M Y' }} UTC</p>
+  <h1>{{ label }}</h1>
+  {% if keywords %}<p>Kata kunci: {{ keywords|join:', ' }}</p>{% endif %}
+</div>
+{% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+<section class="panel">
+  <div class="section-head"><div>
+    <p class="eyebrow">ARTIKEL SUMBER</p><h2>{{ articles|length }} artikel ditampilkan</h2>
+  </div><span>Maksimal 100 artikel terbaru</span></div>
+  {% for article in articles %}
+  <article class="article">
+    <div><b>{{ article.source }}</b> - {{ article.published_at|date:'d M Y H:i' }} UTC</div>
+    <h3>{% if article.url %}<a href="{{ article.url }}" target="_blank"
+      rel="noopener noreferrer">{{ article.title }} &nearr;</a>
+      {% else %}{{ article.title }}{% endif %}</h3>
+  </article>
+  {% empty %}<p class="empty">Belum ada artikel untuk topik dan periode ini.</p>
+  {% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% load static %}
+<!doctype html>
+<html lang="id">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{% block title %}News Trend Monitor{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'monitor/style.css' %}">
+</head>
+
+<body>
+    <header>
+        <div class="shell nav"><a class="brand" href="{% url 'overview' %}"><b>N</b> News Trend
+                Monitor</a><span>Pemantauan berita Indonesia</span></div>
+    </header>
+    <main class="shell">{% block content %}{% endblock %}</main>
+    <footer class="shell">Data bersumber dari MongoDB · Semua tanggal menggunakan UTC</footer>
+</body>
+
+</html>
