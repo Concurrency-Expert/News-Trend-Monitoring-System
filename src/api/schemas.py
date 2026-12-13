@@ -78,6 +78,8 @@ class VocabularyStateDocument(BaseModel):
     max_features: int = Field(ge=1)
     sublinear_tf: bool = True
     ngram_range: list[int] = Field(default_factory=lambda: [1, 1])
+    min_ngram_df: int = Field(default=2, ge=1)
+    max_df_ratio: float = Field(default=0.60, gt=0.0, le=1.0)
     seen_doc_keys: list[str] = Field(default_factory=list)
     max_seen_keys: int = Field(default=50_000, ge=1)
     updated_at: datetime = Field(

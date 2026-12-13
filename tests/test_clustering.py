@@ -576,6 +576,7 @@ def test_vocabulary_saturation_and_rebuild_active_state():
         min_cluster_size=2,
         max_features=10,
         title_weight=1,
+        ngram_max=1,
         preprocessor=prep,
     )
     batch = [
@@ -693,3 +694,153 @@ def test_sequential_matches_same_topic_updates_centroid_matrix_correctly():
     assert upd["article_count"] == 5
     assert upd["last_updated_at"] == datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc)
     assert math.isclose(float(np.linalg.norm(upd["centroid_vector"])), 1.0, rel_tol=1e-6)
+
+
+def test_alphanumeric_entities_and_acronym_label_preservation():
+    prep = IndonesianTextPreprocessor(use_stemming=True)
+    # Preserves alphanumeric tokens while still rejecting pure numbers.
+    assert "g20" in prep.preprocess("Prabowo Hadiri KTT G20 Tahun 2026").split()
+    assert prep.preprocess("2026 12345 999") == ""
+    # ALL-CAPS dateline/header line should not mark common words as acronyms.
+    ac_counts = prep.extract_acronym_counts("JAKARTA SELATAN\nHelikopter TNI AD jatuh saat KTT G20.")
+    assert ac_counts["tni"] == 1
+    assert ac_counts["g20"] == 1
+    assert "jakarta" not in ac_counts
+
+    clusterer = TopicClusterer(similarity_threshold=0.35, min_cluster_size=2, ngram_max=1)
+    articles = [
+        _make_article(
+            "ac1",
+            "Helikopter Bell 412EP TNI AD Jatuh di Bandung",
+            "TNI AD mengevakuasi personel setelah helikopter 412EP jatuh.",
+            source="kompas",
+        ),
+        _make_article(
+            "ac2",
+            "TNI AD Selidiki Helikopter 412EP Jatuh di Bandung",
+            "Tim investigasi TNI AD memeriksa bangkai helikopter 412EP.",
+            source="detik",
+        ),
+    ]
+    res = clusterer.cluster_articles(articles, active_topics=[])
+    assert len(res.new_topics) == 1
+    topic = res.new_topics[0]
+    assert "412ep" in clusterer.vectorizer.term_to_idx
+    assert "412ep" in topic["keywords"]
+    assert "412EP" in topic["label"].split()
+    assert any(acr in topic["label"].split() for acr in ("TNI", "AD"))
+
+
+def test_decoupled_title_weighting_and_no_cross_boundary_bigrams():
+    clusterer = TopicClusterer(
+        similarity_threshold=0.35,
+        min_cluster_size=2,
+        title_weight=2.5,
+        ngram_max=2,
+        min_ngram_df=2,
+    )
+    articles = [
+        _make_article(
+            "tb1",
+            "Pabrik Nikel Kaltim",
+            "Smelter baru resmi mulai beroperasi penuh minggu ini.",
+            source="cnbc",
+        ),
+        _make_article(
+            "tb2",
+            "Pabrik Nikel Kaltim",
+            "Smelter baru mencatat produksi perdana.",
+            source="kompas",
+        ),
+    ]
+    res = clusterer.cluster_articles(articles, active_topics=[])
+    assert len(res.new_topics) == 1
+    # Title boundary ('kaltim') must not concatenate with body start ('smelter').
+    assert "kaltim smelter" not in clusterer.vectorizer.term_to_idx
+    assert "pabrik nikel" in clusterer.vectorizer.term_to_idx
+
+
+def test_min_ngram_df_prevents_bigram_vocab_explosion():
+    clusterer = TopicClusterer(
+        similarity_threshold=0.35,
+        min_cluster_size=2,
+        ngram_max=2,
+        min_ngram_df=2,
+    )
+    articles = [
+        _make_article("ng1", "Pabrik Nikel", "frasa langka sekali muncul"),
+        _make_article("ng2", "Pabrik Nikel", "kalimat unik berbeda jauh"),
+    ]
+    clusterer.cluster_articles(articles, active_topics=[])
+    assert "pabrik nikel" in clusterer.vectorizer.term_to_idx
+    assert "frasa langka" not in clusterer.vectorizer.term_to_idx
+    assert "kalimat unik" not in clusterer.vectorizer.term_to_idx
+    # Unigrams with df=1 are still retained so singletons can match future batches.
+    assert "langka" in clusterer.vectorizer.term_to_idx
+
+
+def test_post_discovery_centroid_merge_and_singleton_rescue():
+    prep = IndonesianTextPreprocessor(use_stemming=False)
+    articles = [
+        _make_article("m_a1", "alpha beta gamma", "p1 p2 u1 u2 u3 u4", published_at=datetime(2026, 11, 20, 1, 0, tzinfo=timezone.utc)),
+        _make_article("m_a2", "alpha beta gamma", "p1 p2 v1 v2 v3 v4", published_at=datetime(2026, 11, 20, 2, 0, tzinfo=timezone.utc)),
+        _make_article("m_b1", "alpha beta gamma", "q1 q2 x1 x2 x3 x4", published_at=datetime(2026, 11, 20, 3, 0, tzinfo=timezone.utc)),
+        _make_article("m_b2", "alpha beta gamma", "q1 q2 y1 y2 y3 y4", published_at=datetime(2026, 11, 20, 4, 0, tzinfo=timezone.utc)),
+        _make_article("m_s1", "alpha beta gamma", "z1 z2 z3 z4", published_at=datetime(2026, 11, 20, 5, 0, tzinfo=timezone.utc)),
+    ]
+
+    # Measure without merge/rescue: pairwise link between A and B stays separate and singleton stays unmatched.
+    c_no_opt = TopicClusterer(
+        similarity_threshold=0.45,
+        min_cluster_size=2,
+        title_weight=2.0,
+        ngram_max=1,
+        enable_cluster_merge=False,
+        enable_singleton_rescue=False,
+        preprocessor=prep,
+    )
+    res_no_opt = c_no_opt.cluster_articles(articles, active_topics=[])
+    assert len(res_no_opt.new_topics) == 2
+    assert res_no_opt.unmatched_article_keys == ["m_s1"]
+
+    # With merge + rescue enabled at the exact same threshold, A & B merge and m_s1 is rescued.
+    c_opt = TopicClusterer(
+        similarity_threshold=0.45,
+        min_cluster_size=2,
+        title_weight=2.0,
+        ngram_max=1,
+        enable_cluster_merge=True,
+        enable_singleton_rescue=True,
+        preprocessor=prep,
+    )
+    res_opt = c_opt.cluster_articles(articles, active_topics=[])
+    assert len(res_opt.new_topics) == 1
+    assert res_opt.new_topics[0]["article_count"] == 5
+    assert res_opt.unmatched_article_keys == []
+
+
+def test_max_df_ratio_suppresses_ultra_common_corpus_terms():
+    prep = IndonesianTextPreprocessor(use_stemming=False)
+    clusterer = TopicClusterer(
+        similarity_threshold=0.35,
+        min_cluster_size=2,
+        ngram_max=1,
+        max_df_ratio=0.60,
+        preprocessor=prep,
+    )
+    # 22 docs all share 'umum', while only pairs share 'nikel' / 'beras'
+    batch = [
+        _make_article("u01", "umum nikel", "umum nikel vale"),
+        _make_article("u02", "umum nikel", "umum nikel vale"),
+        _make_article("u03", "umum beras", "umum beras bulog"),
+        _make_article("u04", "umum beras", "umum beras bulog"),
+    ] + [
+        _make_article(f"u{i:02d}", f"umum filler{i}", f"umum unik{i} lain{i}")
+        for i in range(5, 23)
+    ]
+    res = clusterer.cluster_articles(batch, active_topics=[])
+    umum_idx = clusterer.vectorizer.term_to_idx["umum"]
+    assert len(res.new_topics) == 2
+    for topic in res.new_topics:
+        assert topic["centroid_vector"][umum_idx] == 0.0
+        assert "umum" not in topic["keywords"]
