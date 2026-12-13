@@ -1,5 +1,6 @@
 import hashlib
 import re
+import json
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 from bs4 import BeautifulSoup
@@ -148,59 +149,127 @@ def clean_html_text(data: str) -> str:
     
     return text
 
-def parse_indonesian_date(raw_date: str) -> datetime:
-   
+
+def parse_date(raw_date: str) -> Optional[datetime]:
     if not raw_date or not isinstance(raw_date, str):
-        return datetime.now(timezone.utc)
-    
-    text = raw_date.strip().lower()
-    
-    # offset zona waktu lokal (default WIB: UTC+7)
+        return None
+
+    text = raw_date.strip()
+    if not text:
+        return None
+
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone(timedelta(hours=7)))
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        pass
+
+    text_lower = text.lower()
     timezone_offset_hours = 7
-    if "wita" in text:
+    if "wita" in text_lower:
         timezone_offset_hours = 8
-    elif "wit" in text:
+    elif "wit" in text_lower:
         timezone_offset_hours = 9
-    elif "gmt" in text or "utc" in text:
+    elif "gmt" in text_lower or "utc" in text_lower:
         timezone_offset_hours = 0
-        
-    # regex matching
-    # tanggal (\d{1,2}) - bulan ([a-z]+) - tahun (\d{4}) - jam (\d{1,2}):menit (\d{2})
-    # contohnya: "15 november 2026 14:30" atau "15-nov-2026 14:30:00"
+
     pattern = r"(\d{1,2})[\s\/-]+([a-z]+)[\s\/-]+(\d{4})[^\d]*(\d{1,2}):(\d{2})(?::(\d{2}))?"
-    match = re.search(pattern, text)
-    
+    match = re.search(pattern, text_lower)
     if match:
         day = int(match.group(1))
-        month_str = match.group(2)
+        month = MONTH_LOOKUP.get(match.group(2))
         year = int(match.group(3))
         hour = int(match.group(4))
         minute = int(match.group(5))
         second = int(match.group(6)) if match.group(6) else 0
-        
-        # fetch angka bulan dari MONTH_LOOKUP 
-        month = MONTH_LOOKUP.get(month_str)
         if month:
             try:
-                # bentuk objek datetime lokal based on timezone aslinya
                 local_tz = timezone(timedelta(hours=timezone_offset_hours))
-                local_dt = datetime(year, month, day, hour, minute, second, tzinfo=local_tz)
-                
-                # konversi ke utc time
-                return local_dt.astimezone(timezone.utc)
+                return datetime(year, month, day, hour, minute, second, tzinfo=local_tz).astimezone(timezone.utc)
             except ValueError:
                 pass
 
-    # jika regex tidak matched, pake parser dari library dateutil
     try:
         from dateutil import parser
-        dt = parser.parse(raw_date)
+        dt = parser.parse(text)
         if dt.tzinfo is None:
-            # jika tdk ada info zona waktu, pake default wib
             dt = dt.replace(tzinfo=timezone(timedelta(hours=7)))
         return dt.astimezone(timezone.utc)
     except Exception:
-        return datetime.now(timezone.utc)
+        return None
+
+
+def parse_indonesian_date(raw_date: str) -> datetime:
+    return parse_date(raw_date) or datetime.now(timezone.utc)
+
+
+def extract_published_date(html: str, url: str = "") -> Optional[datetime]:
+    if html:
+        soup = BeautifulSoup(html, "lxml")
+
+        target_meta_keys = {
+            "article:published_time",
+            "og:article:published_time",
+            "publishdate",
+            "pubdate",
+            "content_publisheddate",
+            "dcterms.created",
+        }
+        for meta in soup.find_all("meta"):
+            key = (meta.get("property") or meta.get("name") or "").strip().lower()
+            if key in target_meta_keys and meta.get("content"):
+                parsed = parse_date(meta["content"])
+                if parsed:
+                    return parsed
+
+        for script in soup.find_all("script", type="application/ld+json"):
+            raw_json = script.string or script.get_text()
+            if not raw_json:
+                continue
+            try:
+                payload = json.loads(raw_json)
+            except json.JSONDecodeError:
+                continue
+
+            nodes = payload if isinstance(payload, list) else [payload]
+            expanded = []
+            for node in nodes:
+                if isinstance(node, dict):
+                    expanded.append(node)
+                    if isinstance(node.get("@graph"), list):
+                        expanded.extend(n for n in node["@graph"] if isinstance(n, dict))
+
+            for node in expanded:
+                date_str = node.get("datePublished")
+                if isinstance(date_str, str):
+                    parsed = parse_date(date_str)
+                    if parsed:
+                        return parsed
+
+    if url:
+        wib = timezone(timedelta(hours=7))
+
+        # Kompas: /read/YYYY/MM/DD/HHMMSS...
+        m_kompas = re.search(r"/read/(\d{4})/(\d{2})/(\d{2})/(\d{2})(\d{2})(\d{2})", url)
+        if m_kompas:
+            try:
+                y, mo, d, h, mi, s = map(int, m_kompas.groups())
+                return datetime(y, mo, d, h, mi, s, tzinfo=wib).astimezone(timezone.utc)
+            except ValueError:
+                pass
+
+        # CNBC: /YYYYMMDDHHMMSS-channel-id/
+        m_cnbc = re.search(r"/(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-\d+-\d+/", url)
+        if m_cnbc:
+            try:
+                y, mo, d, h, mi, s = map(int, m_cnbc.groups())
+                return datetime(y, mo, d, h, mi, s, tzinfo=wib).astimezone(timezone.utc)
+            except ValueError:
+                pass
+
+    return None
 
 def sanitize_common_noise(text: str) -> str:
     if not text:
@@ -209,6 +278,7 @@ def sanitize_common_noise(text: str) -> str:
     text = re.sub(r"Baca juga:[^\n]*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"BACA JUGA:[^\n]*", "", text)
     text = re.sub(r"Simak juga:[^\n]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?:^|\n)\s*Lihat juga(?:\s+Video)?\s*:[^\n]*", "", text, flags=re.IGNORECASE)
     
     lines = []
     for line in text.split("\n"):
@@ -246,6 +316,9 @@ def is_source_video(title: str, url: str) -> bool:
     for pattern in url_patterns:
         if pattern in url_lower:
             return True
+        
+    if "cnbcindonesia.com" in url_lower and re.search(r"/\d{8,14}-(7|8)-\d+/", url_lower):
+        return True
 
     
     return False

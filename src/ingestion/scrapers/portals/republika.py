@@ -1,5 +1,6 @@
 from bs4 import BeautifulSoup
 import logging
+import re
 from typing import List
 from urllib.parse import urljoin
 
@@ -45,3 +46,39 @@ class RepublikaStrategy(BasePortalStrategy):
         urls_list = list(candidate_urls)
         logger.info(f"Successfully fetched {len(urls_list)} articles from {self.source_name}")
         return urls_list
+    
+    def clean_portal_noise(self, text: str) -> str:
+        if not text:
+            return ""
+
+        text = text.strip()
+        # Byline opini: "Oleh : Nama"
+        text = re.sub(r"^Oleh\s*:\s*[^\n]+\n*", "", text, flags=re.IGNORECASE).strip()
+
+        # dateline: "REPUBLIKA.CO.ID, KOTA, – " atau "KOTA, DD Bulan YYYY — " atau "KOTA -- "
+        text = re.sub(
+            r"^(?:REPUBLIKA\.CO\.ID\s*,\s*)?[A-Z][A-Z\s\.]{1,30}(?:,\s*\d{1,2}\s+[A-Za-z]+\s+\d{4})?\s*,?\s*(?:--|[-–—])\s*",
+            "",
+            text,
+        )
+
+        text = re.sub(
+            r"(?:^|\n)\s*(?:Lihat postingan ini di Instagram|View this post on Instagram)\s*(?:\n|$)",
+            "\n",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
+            r"(?:^|\n)\s*sumber\s*:\s*Antara\s*Foto[^\n]*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
+            r"(?:^|\n)\s*Konten ini diolah dengan bantuan AI\.?\s*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        )
+
+        return re.sub(r"\n\s*\n+", "\n\n", text).strip()

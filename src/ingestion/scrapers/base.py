@@ -4,7 +4,9 @@ import trafilatura
 import logging
 from typing import List, Dict, Any, Optional
 from config.settings import settings
-from src.ingestion.preprocessor import clean_html_text, sanitize_common_noise
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+from src.ingestion.preprocessor import clean_html_text, sanitize_common_noise, extract_published_date
 logger = logging.getLogger(__name__)
 
 class BasePortalStrategy(ABC):
@@ -14,6 +16,17 @@ class BasePortalStrategy(ABC):
         self.session = requests.Session()
         self.session.headers.update(settings.DEFAULT_HEADERS)
         self.timeout = settings.REQUEST_TIMEOUT
+
+        # retry request
+        retry_strategy = Retry(
+            total=settings.MAX_RETRIES,
+            backoff_factor=1,
+            status_forcelist=[429, 500, 502, 503, 504],
+            allowed_methods=["GET"],
+        )
+        adapter = HTTPAdapter(max_retries=retry_strategy)
+        self.session.mount("http://", adapter)
+        self.session.mount("https://", adapter)
 
     def clean_portal_noise(self, text: str) -> str:
         
@@ -57,10 +70,12 @@ class BasePortalStrategy(ABC):
        
 
         title = metadata.title if (metadata and metadata.title) else None
+        published_at = extract_published_date(html, url)
 
         return {
             "title": title,
-            "clean_text": clean_text
+            "clean_text": clean_text,
+            "published_at": published_at
         }
 
     @abstractmethod
