@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 def run_news_ingestion(**context) -> dict:
     pipeline = NewsIngestionPipeline()
+    if hasattr(pipeline, "default_trigger"):
+        pipeline.default_trigger = "airflow"
     result = pipeline.run()
     logger.info(f"Airflow ingestion finished: {result}")
     return result

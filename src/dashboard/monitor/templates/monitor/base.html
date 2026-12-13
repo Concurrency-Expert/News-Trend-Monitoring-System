@@ -24,6 +24,10 @@
         <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
         <span>NEWS TREND <strong>MONITOR</strong></span>
       </a>
+      <nav class="nav-links" aria-label="Navigasi utama">
+        <a class="nav-link" href="{% url 'overview' %}"{% if request.resolver_match.url_name != 'pipeline_monitor' %} aria-current="page"{% endif %}>Berita</a>
+        <a class="nav-link" href="{% url 'pipeline_monitor' %}"{% if request.resolver_match.url_name == 'pipeline_monitor' %} aria-current="page"{% endif %}>Pipeline DAG</a>
+      </nav>
       <div class="nav-actions">
         <span class="nav-caption">INDONESIA / BERITA</span>
         {% block header_date %}{% endblock %}

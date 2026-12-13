@@ -24,7 +24,10 @@ except ImportError:  # Allow local importing/testing outside an Airflow runtime.
 def run_news_analytics(**context: Any) -> dict[str, Any]:
     """Execute one batch of NewsAnalyticsPipeline using Airflow logical date if present."""
     logical_date = context.get("logical_date") or context.get("execution_date")
-    return NewsAnalyticsPipeline().run(batch_time=logical_date)
+    pipeline = NewsAnalyticsPipeline()
+    if hasattr(pipeline, "default_trigger"):
+        pipeline.default_trigger = "airflow"
+    return pipeline.run(batch_time=logical_date)
 
 
 if DAG is not None and PythonOperator is not None:
