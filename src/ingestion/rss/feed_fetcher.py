@@ -1,5 +1,6 @@
 import feedparser
 import logging
+import requests
 from typing import List, Dict, Any
 
 from config.settings import settings
@@ -27,7 +28,17 @@ class RSSFeedFetcher:
         rss_url = config["rss_url"]
         logger.info(f"Fetching RSS Feed from: {rss_url}")
 
-        feed = feedparser.parse(rss_url, request_headers=settings.DEFAULT_HEADERS)
+        try:
+            response = requests.get(
+                rss_url,
+                headers=settings.DEFAULT_HEADERS,
+                timeout=settings.REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+            feed = feedparser.parse(response.content)
+        except requests.RequestException as e:
+            logger.warning(f"Failed fetching RSS {source_name}: {e}")
+            return []
 
         # check whether theres an error while parsing
         if feed.bozo:

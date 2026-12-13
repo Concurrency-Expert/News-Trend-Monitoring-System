@@ -43,16 +43,48 @@ class KompasStrategy(BasePortalStrategy):
 
         if not text:
             return ""
-        
-        text = re.sub(r"^Baca berita tanpa iklan[^\n]*\n?", "", text.strip(), flags=re.IGNORECASE)
+        text = text.strip()
+
+        # header slogan, promo bebas iklan, timestamp, byline penulis/Editor, disclaimer kolom
+        text = re.sub(r"^[^\n]*Promo[^\n]*Langganan Kompas\.com[^\n]*\n*", "", text, flags=re.IGNORECASE).strip()
+        text = re.sub(r"^Tumbuh bersama kekuatan mimpi[^\n]*\n*", "", text, flags=re.IGNORECASE).strip()
+        text = re.sub(r"^Baca berita tanpa iklan[^\n]*\n*", "", text, flags=re.IGNORECASE).strip()
+        text = re.sub(
+            r"^Kompas\.com,\s*\d{1,2}\s+[A-Za-z]+\s+\d{4},\s*\d{1,2}:\d{2}\s*WI[BTA]\s*\n*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
+        text = re.sub(r"^(?:[^\n]{2,60}\n+)?(?:Penulis|Editor)\s*\n+", "", text, flags=re.IGNORECASE).strip()
+        text = re.sub(r"^Artikel ini adalah kolom,[^\n]*\n*", "", text, flags=re.IGNORECASE).strip()
+
+        # dateline di awal berita, seperti "BANDUNG BARAT, KOMPAS.com - " atau "KOMPAS.com – "
+        text = re.sub(r"^(?:[A-Z0-9\s\.\-\/]{2,40},\s*)?KOMPAS\.com\s*[-–—]\s*", "", text).strip()
+
+        # Inline social embed
+        text = re.sub(
+            r"(?:^|\n)\s*View this post on Instagram\s*(?:\n|$)",
+            "\n",
+            text,
+            flags=re.IGNORECASE,
+        )
 
         KOMPAS_TAIL_MARKERS = [
             "Bahas berita ini dengan KARIN",
             "Apresiasi Spesial",
             "Unduh Kompas.com App",
+            "Terima kasih atas dukungan kepada KOMPAS.com",
+            "Artikel ini telah masuk Arsip",
+            "Terkini Lainnya",
+            "Highlight Nusaraya",
         ]
         for marker in KOMPAS_TAIL_MARKERS:
             idx = text.find(marker)
             if idx != -1:
                 text = text[:idx]
-        return text.strip()
+
+        return re.sub(r"\n\s*\n+", "\n\n", text).strip()
+
+  
+
+  
