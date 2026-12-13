@@ -40,6 +40,10 @@ class TopicDocument(BaseModel):
     article_count: int = Field(default=0, ge=0)
     first_seen_at: datetime
     last_updated_at: datetime
+    trend_score: float = 0.0
+    velocity: float = 0.0
+    portal_count: int = Field(default=0, ge=0)
+    portals: list[str] = Field(default_factory=list)
 
 
 class TopicDailyStatsDocument(BaseModel):
@@ -62,6 +66,23 @@ class TopicDailyStatsDocument(BaseModel):
         """Ensure `date` is a valid calendar date formatted as YYYY-MM-DD."""
         datetime.strptime(value, "%Y-%m-%d")
         return value
+
+
+class VocabularyStateDocument(BaseModel):
+    """Incremental TF-IDF vectorizer state persisted in the `nlp_state` collection."""
+
+    state_id: str = "tfidf_vectorizer"
+    terms: list[str]
+    doc_freqs: list[int]
+    total_docs: int = Field(ge=0)
+    max_features: int = Field(ge=1)
+    sublinear_tf: bool = True
+    ngram_range: list[int] = Field(default_factory=lambda: [1, 1])
+    seen_doc_keys: list[str] = Field(default_factory=list)
+    max_seen_keys: int = Field(default=50_000, ge=1)
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -164,31 +185,3 @@ class HealthResponse(BaseModel):
 
     status: Literal["ok", "degraded"]
     database: Literal["connected", "disconnected"]
-class TopicDocument(BaseModel):
-    topic_id: str
-    label: str
-    keywords: list[str]
-    centroid_vector: list[float]
-    status: Literal["active", "archived"] = "active"
-    article_count: int = Field(ge=0)
-    first_seen_at: datetime
-    last_updated_at: datetime
-    trend_score: float = 0.0
-    velocity: float = 0.0
-    portal_count: int = 0
-    portals: list[str] = Field(default_factory=list)
-
-
-class VocabularyStateDocument(BaseModel):
-    state_id: str = "tfidf_vectorizer"
-    terms: list[str]
-    doc_freqs: list[int]
-    total_docs: int = Field(ge=0)
-    max_features: int = Field(ge=1)
-    sublinear_tf: bool = True
-    ngram_range: list[int] = Field(default_factory=lambda: [1, 1])
-    seen_doc_keys: list[str] = Field(default_factory=list)
-    max_seen_keys: int = Field(default=50_000, ge=1)
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc)
-    )

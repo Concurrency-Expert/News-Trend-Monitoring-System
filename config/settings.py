@@ -1,12 +1,14 @@
-from pydantic_settings import BaseSettings
+from typing import Any, Dict
+
 from pydantic import Field
-from typing import Dict, Any
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
 
     # MONGO DB CONFIGURATION
-    MONGO_URI : str = Field(default="mongodb://localhost:27018")
-    MONGO_DB_NAME : str = Field(default="news_monitoring_db")
+    MONGO_URI: str = Field(default="mongodb://localhost:27018")
+    MONGO_DB_NAME: str = Field(default="news_monitoring_db")
 
     # HTTP CLIENT CONFIGURATION
     # use for agar tidak terdetect sebagai bot di firewall
@@ -23,7 +25,7 @@ class Settings(BaseSettings):
     REQUEST_TIMEOUT: int = 15
     MAX_RETRIES: int = 3
 
-    # ENDPOINT PORTAL BERITA    
+    # ENDPOINT PORTAL BERITA
     NEWS_CONFIGS: Dict[str, Dict[str, Any]] = {
         "detik": {
             "name": "detik.com",
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
             "name": "Kompas.com",
             "rss_url": None,
             "index_url": "https://indeks.kompas.com/",
-        }
+        },
     }
 
     # NLP CLUSTERING CONFIGURATION (Phase 2)
@@ -62,8 +64,10 @@ class Settings(BaseSettings):
     TREND_RECENT_WINDOW_HOURS: int = 6
     TREND_BASELINE_WINDOW_HOURS: int = 24
 
-    class Config:
-        env_file = ".env"
-        extra = "ignore"
-        
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+    )
+
+
 settings = Settings()

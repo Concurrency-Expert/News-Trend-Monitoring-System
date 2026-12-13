@@ -104,17 +104,18 @@ def ping_database(client: Optional[pymongo.MongoClient] = None) -> bool:
 
 def ensure_indexes(collection: Collection) -> None:
     """Create or verify required indexes for a known collection."""
-    specs = COLLECTION_INDEXES.get(collection.name)
+    col_name = getattr(collection, "name", None)
+    specs = COLLECTION_INDEXES.get(col_name) if isinstance(col_name, str) else None
     if not specs:
         return
 
     try:
         for keys, kwargs in specs:
             collection.create_index(keys, **kwargs)
-        logger.info("MongoDB indexes verified for collection '%s'.", collection.name)
+        logger.info("MongoDB indexes verified for collection '%s'.", col_name)
     except PyMongoError as exc:
         logger.warning(
-            "Failed to create/verify indexes for '%s': %s", collection.name, exc
+            "Failed to create/verify indexes for '%s': %s", col_name, exc
         )
 
 
@@ -123,29 +124,25 @@ def ensure_all_indexes(db: Optional[Database] = None) -> None:
     target_db = db if db is not None else get_database()
     for collection_name in COLLECTION_INDEXES:
         ensure_indexes(target_db[collection_name])
-        collection.create_index("url_hash", unique=True)
-        collection.create_index([("published_at", pymongo.DESCENDING)])
-        collection.create_index([("topic_id", pymongo.ASCENDING)])
-        logger.info("MongoDB indexes verified successfully.")
-    except PyMongoError as e:
-        logger.warning(f"Failed to create/verify indexes: {e}")
 
 
 def ensure_analytics_indexes(db: Database) -> None:
-    """Create or verify indexes required across articles, topics, and nlp_state."""
-    ensure_indexes(db["articles"])
+    """Create or verify indexes required across articles, topics, daily stats, and nlp_state."""
     try:
-        db["articles"].create_index(
-            [("topic_id", pymongo.ASCENDING), ("published_at", pymongo.DESCENDING)]
-        )
+        articles_col = db["articles"]
+        for keys, kwargs in COLLECTION_INDEXES["articles"]:
+            articles_col.create_index(keys, **kwargs)
 
         topics_col = db["topics"]
-        topics_col.create_index("topic_id", unique=True)
-        topics_col.create_index([("status", pymongo.ASCENDING)])
-        topics_col.create_index([("last_updated_at", pymongo.DESCENDING)])
+        for keys, kwargs in COLLECTION_INDEXES["topics"]:
+            topics_col.create_index(keys, **kwargs)
         topics_col.create_index([("trend_score", pymongo.DESCENDING)])
+
+        stats_col = db["topic_daily_stats"]
+        for keys, kwargs in COLLECTION_INDEXES["topic_daily_stats"]:
+            stats_col.create_index(keys, **kwargs)
 
         db["nlp_state"].create_index("state_id", unique=True)
         logger.info("MongoDB analytics indexes verified successfully.")
-    except PyMongoError as e:
-        logger.warning(f"Failed to create/verify analytics indexes: {e}")
+    except PyMongoError as exc:
+        logger.warning("Failed to create/verify analytics indexes: %s", exc)

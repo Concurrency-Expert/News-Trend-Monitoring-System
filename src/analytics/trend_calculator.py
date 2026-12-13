@@ -11,7 +11,7 @@ from src.analytics.topic_clusterer import _parse_utc_datetime
 
 
 class TrendCalculator:
-    """Compute velocity, portal diversity, recency decay, and trend scores for topics."""
+    """Compute velocity, portal diversity, recency decay, daily SMA baselines, and trend scores."""
 
     def __init__(
         self,
@@ -133,3 +133,126 @@ class TrendCalculator:
         for row in ranked_rows:
             row.pop("_sort_total", None)
         return ranked_rows
+
+    def compute_daily_stats(
+        self,
+        active_topics: Sequence[dict[str, Any]],
+        articles: Sequence[dict[str, Any]],
+        prior_stats: Sequence[dict[str, Any]] = (),
+        now_utc: Optional[datetime] = None,
+    ) -> list[dict[str, Any]]:
+        """Compute Gold-layer `topic_daily_stats` (V_24h, SMA_7, SMA_14, growth_rate, is_trending)."""
+        now = _parse_utc_datetime(now_utc, datetime.now(timezone.utc))
+        target_day = now.date()
+        target_date = target_day.strftime("%Y-%m-%d")
+        v24_cutoff = now - timedelta(hours=24)
+
+        articles_by_topic: dict[str, list[dict[str, Any]]] = {}
+        for article in articles:
+            tid = str(article.get("topic_id") or "").strip()
+            if tid:
+                articles_by_topic.setdefault(tid, []).append(article)
+
+        persisted_by_topic: dict[str, dict[str, int]] = {}
+        for row in prior_stats:
+            tid = str(row.get("topic_id") or "").strip()
+            row_date = str(row.get("date") or "").strip()
+            if tid and row_date and row_date < target_date:
+                persisted_by_topic.setdefault(tid, {})[row_date] = int(
+                    row.get("v_24h", 0)
+                )
+
+        stats_docs: list[dict[str, Any]] = []
+        for topic in active_topics:
+            if topic.get("status", "active") != "active":
+                continue
+            tid = str(topic.get("topic_id", "")).strip()
+            if not tid:
+                continue
+
+            member_articles = articles_by_topic.get(tid, [])
+            v_24h = 0
+            daily_counts: dict[str, int] = {}
+
+            for article in member_articles:
+                pub_dt = _parse_utc_datetime(
+                    article.get("published_at") or article.get("created_at"),
+                    now,
+                )
+                if v24_cutoff <= pub_dt <= now:
+                    v_24h += 1
+                art_day = pub_dt.date()
+                if art_day < target_day:
+                    day_key = art_day.strftime("%Y-%m-%d")
+                    daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
+
+            # Persisted daily snapshots take precedence on historical dates when available.
+            for hist_date, hist_vol in persisted_by_topic.get(tid, {}).items():
+                daily_counts[hist_date] = hist_vol
+
+            first_seen_day = _parse_utc_datetime(
+                topic.get("first_seen_at"), now
+            ).date()
+            earliest_day = first_seen_day
+            if daily_counts:
+                earliest_hist_day = min(
+                    datetime.strptime(d, "%Y-%m-%d").date()
+                    for d in daily_counts
+                )
+                if earliest_hist_day < earliest_day:
+                    earliest_day = earliest_hist_day
+
+            available_days = max(0, (target_day - earliest_day).days)
+            k7 = min(7, available_days)
+            k14 = min(14, available_days)
+
+            if k7 > 0:
+                sum_7 = sum(
+                    daily_counts.get(
+                        (target_day - timedelta(days=i)).strftime("%Y-%m-%d"), 0
+                    )
+                    for i in range(1, k7 + 1)
+                )
+                baseline_7d = round(sum_7 / float(k7), 2)
+            else:
+                baseline_7d = 0.0
+
+            if k14 > 0:
+                sum_14 = sum(
+                    daily_counts.get(
+                        (target_day - timedelta(days=i)).strftime("%Y-%m-%d"), 0
+                    )
+                    for i in range(1, k14 + 1)
+                )
+                baseline_14d = round(sum_14 / float(k14), 2)
+            else:
+                baseline_14d = 0.0
+
+            growth_rate = round(
+                ((v_24h - baseline_7d) / (baseline_7d + 1.0)) * 100.0,
+                2,
+            )
+            is_trending = bool(growth_rate >= 50.0 and v_24h >= 5)
+
+            stats_docs.append(
+                {
+                    "topic_id": tid,
+                    "date": target_date,
+                    "v_24h": v_24h,
+                    "baseline_7d": baseline_7d,
+                    "baseline_14d": baseline_14d,
+                    "growth_rate": growth_rate,
+                    "is_trending": is_trending,
+                    "created_at": now,
+                }
+            )
+
+        stats_docs.sort(
+            key=lambda d: (
+                not d["is_trending"],
+                -d["growth_rate"],
+                -d["v_24h"],
+                d["topic_id"],
+            )
+        )
+        return stats_docs
