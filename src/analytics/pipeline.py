@@ -124,6 +124,25 @@ class NewsAnalyticsPipeline:
         )
         metrics_updated = self.repository.update_topic_metrics(trend_metrics)
 
+        # 6. Compute and upsert Gold-layer daily stats (`topic_daily_stats`) for active topics.
+        target_date = now_utc.strftime("%Y-%m-%d")
+        stats_since_date = (now_utc.date() - timedelta(days=14)).strftime("%Y-%m-%d")
+        daily_articles = self.repository.get_articles_by_topic_ids(
+            active_ids, since=now_utc - timedelta(days=15)
+        )
+        prior_stats = self.repository.get_daily_stats_for_topics(
+            active_ids,
+            since_date=stats_since_date,
+            before_date=target_date,
+        )
+        daily_stats_docs = self.trend_calculator.compute_daily_stats(
+            current_active_topics,
+            daily_articles,
+            prior_stats=prior_stats,
+            now_utc=now_utc,
+        )
+        daily_stats_updated = self.repository.upsert_daily_stats(daily_stats_docs)
+
         summary = {
             "batch_time": now_utc.isoformat(),
             "archived_topics": archived_count,
@@ -134,6 +153,7 @@ class NewsAnalyticsPipeline:
             "topics_updated": persist_counts["topics_updated"],
             "topics_created": persist_counts["topics_created"],
             "metrics_updated": metrics_updated,
+            "daily_stats_updated": daily_stats_updated,
             "active_topics_total": len(current_active_topics),
         }
         logger.info("NewsAnalyticsPipeline finished: %s", summary)
