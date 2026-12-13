@@ -35,7 +35,12 @@ class CNBCStrategy(BasePortalStrategy):
 
             # url CNBC ada format timestamp unik: /\d{8,14}-\d+-\d+/
             # cth: https://www.cnbcindonesia.com/news/20261119101856-4-786531/polisi-sita..
+
             if not re.search(r"/\d{8,14}-\d+-\d+/", full_url):
+                continue
+            
+            # skip kanal foto (-7-) dan TV/video (-8-)
+            if re.search(r"/\d{8,14}-(7|8)-\d+/", full_url):
                 continue
 
             if (
@@ -57,22 +62,34 @@ class CNBCStrategy(BasePortalStrategy):
     def clean_portal_noise(self, text: str) -> str:
         if not text:
             return ""
-        
-        # delete kurung siku yang memuat indikasi video, link, foto, atau media
+
+        # hapus judul duplikat di baris pertama (kalo diikuti dateline) + dateline "Jakarta, CNBC Indonesia - "
+        text = re.sub(
+            r"^(?:[^\n]+\n+)?(?:[A-Za-z][A-Za-z\s\.]{1,30},\s*)?CNBC Indonesia\s*[-–—]\s*",
+            "",
+            text.strip(),
+            flags=re.IGNORECASE,
+        )
+
+        # hapus kurung siku yang memuat indikasi video, link, foto, atau media
         text = re.sub(
             r"\[[^\]]*(?:video|link|http|www|foto|gambar|media|gambas)[^\]]*\]",
             "",
             text,
             flags=re.IGNORECASE,
         )
-        # delete link URL mentah yang tertinggal dari embed
+        # hapus link URL mentah yang tertinggal dari embed
         text = re.sub(r"https?://\S+", "", text)
-        
+
         CNBC_TAIL_MARKERS = [
             "saksikan video",
             "simak video",
             "tonton video",
             "video terkait",
+            "selengkapnya dalam program",
+            "bagikan:",
+            "jangan lewatkan",
+            "jangan sampai ketinggalan",
         ]
         text_lower = text.lower()
         min_idx = -1
@@ -83,15 +100,14 @@ class CNBCStrategy(BasePortalStrategy):
                     min_idx = idx
         if min_idx != -1:
             text = text[:min_idx]
-            
+
         while True:
             prev = text.strip()
             cleaned = re.sub(r"\[[^\]]*\]\s*$", "", prev)
             cleaned = re.sub(
                 r"(?:\n|\A)\s*video[^\n]*$", "", cleaned, flags=re.IGNORECASE
             )
-            # delete inisial reporter
-            
+            # Hapus inisial reporter di akhir, contoh: (fab/fab)
             cleaned = re.sub(
                 r"\(\s*[a-zA-Z\s]{2,20}(?:\s*/\s*[a-zA-Z\s]{2,20})*\s*\)[;\.:\-]*\s*$",
                 "",

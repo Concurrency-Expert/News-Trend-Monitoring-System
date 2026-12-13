@@ -54,3 +54,28 @@ class DetikStrategy(BasePortalStrategy):
         urls_list = list(candidate_urls)
         logger.info(f"Successfully fetched {len(urls_list)} articles from {self.source_name}")
         return urls_list
+
+    def clean_portal_noise(self, text: str) -> str:
+        if not text:
+            return ""
+
+        # dateline di awal, seperti "Jakarta -\n\n" atau "Kuala Lumpur -\n\n"
+        text = re.sub(r"^[A-Za-z][A-Za-z\s\.]{1,30}\s+[-–—]\s*\n*", "", text.strip())
+
+        DETIK_TAIL_MARKERS = [
+            "Ikuti terus berbagai ulasan informasi secara mendalam di detikSore",
+            "Baca selengkapnya di sini",
+            "Diadaptasi dari bahasa Inggris oleh",
+            "Diadaptasi oleh",
+        ]
+        for marker in DETIK_TAIL_MARKERS:
+            idx = text.find(marker)
+            if idx != -1:
+                text = text[:idx]
+
+        # prune inisial jurnalis (akd/akd), kredit editor, dan kredit foto ANTARA di akhir
+        text = re.sub(r"\n*\(\s*[a-zA-Z]{2,5}\s*/\s*[a-zA-Z]{2,5}\s*\)\s*$", "", text.strip())
+        text = re.sub(r"(?:\n|\A)\s*Editor\s*:[^\n]*$", "", text.strip(), flags=re.IGNORECASE)
+        text = re.sub(r"\s*ANTARA FOTO/[^\n]+$", "", text.strip())
+
+        return re.sub(r"\n\s*\n+", "\n\n", text).strip()
