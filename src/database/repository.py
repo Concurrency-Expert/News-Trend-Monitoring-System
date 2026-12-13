@@ -1,10 +1,13 @@
-"""Data Access Layer (Repository Pattern) for MongoDB collections."""
+"""Data Access Layer (Repository Pattern) for MongoDB collections and NLP state."""
 
-from datetime import datetime, timedelta
-from typing import Any, Optional, Sequence, Union
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 import pymongo
 from pydantic import BaseModel
+from pymongo import UpdateOne
 from pymongo.collection import Collection
 from pymongo.database import Database
 
@@ -12,8 +15,16 @@ from src.api.schemas import (
     TopicDailyStatsDocument,
     TopicDocument,
     TrendWindow,
+    VocabularyStateDocument,
 )
-from src.database.mongo_client import ensure_all_indexes, get_database
+from src.database.mongo_client import (
+    ensure_all_indexes,
+    ensure_analytics_indexes,
+    get_database,
+)
+
+if TYPE_CHECKING:
+    from src.analytics.topic_clusterer import ClusteringResult
 
 WINDOW_DAYS_MAP: dict[TrendWindow, int] = {
     "24h": 1,
@@ -47,51 +58,6 @@ class ArticleRepository:
                 ("published_at", pymongo.ASCENDING),
                 ("url_hash", pymongo.ASCENDING),
             ]
-"""MongoDB persistence repository for articles, topics, metrics, and NLP state."""
-
-from __future__ import annotations
-
-from datetime import datetime, timezone
-from typing import Any, Optional, Sequence
-
-import pymongo
-from pymongo import UpdateOne
-from pymongo.collection import Collection
-from pymongo.database import Database
-
-from src.analytics.topic_clusterer import ClusteringResult
-from src.api.schemas import TopicDocument, VocabularyStateDocument
-from src.database.mongo_client import ensure_analytics_indexes, get_database
-
-
-class NewsRepository:
-    """Data-access layer decoupling NLP analytics from raw PyMongo queries."""
-
-    def __init__(
-        self,
-        db: Optional[Database] = None,
-        mongo_client: Optional[pymongo.MongoClient] = None,
-        ensure_idx: bool = True,
-    ) -> None:
-        self.db: Database = db if db is not None else get_database(client=mongo_client)
-        self.articles: Collection = self.db["articles"]
-        self.topics: Collection = self.db["topics"]
-        self.nlp_state: Collection = self.db["nlp_state"]
-        if ensure_idx:
-            ensure_analytics_indexes(self.db)
-
-    def get_unassigned_articles(
-        self,
-        since: Optional[datetime] = None,
-        limit: Optional[int] = None,
-    ) -> list[dict[str, Any]]:
-        """Fetch unassigned articles (`topic_id = None`), optionally bounded by `since`."""
-        query: dict[str, Any] = {"topic_id": None}
-        if since is not None:
-            query["published_at"] = {"$gte": since}
-
-        cursor = self.articles.find(query).sort(
-            [("published_at", pymongo.ASCENDING), ("url_hash", pymongo.ASCENDING)]
         )
         if limit is not None and limit > 0:
             cursor = cursor.limit(limit)
@@ -379,6 +345,42 @@ class NewsDatabaseRepository:
     def ensure_indexes(self) -> None:
         """Ensure required indexes exist across all managed collections."""
         ensure_all_indexes(self.db)
+
+
+class NewsRepository:
+    """Data-access layer decoupling NLP analytics from raw PyMongo queries."""
+
+    def __init__(
+        self,
+        db: Optional[Database] = None,
+        mongo_client: Optional[pymongo.MongoClient] = None,
+        ensure_idx: bool = True,
+    ) -> None:
+        self.db: Database = db if db is not None else get_database(client=mongo_client)
+        self.articles: Collection = self.db["articles"]
+        self.topics: Collection = self.db["topics"]
+        self.daily_stats: Collection = self.db["topic_daily_stats"]
+        self.nlp_state: Collection = self.db["nlp_state"]
+        if ensure_idx:
+            ensure_analytics_indexes(self.db)
+
+    def get_unassigned_articles(
+        self,
+        since: Optional[datetime] = None,
+        limit: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch unassigned articles (`topic_id = None`), optionally bounded by `since`."""
+        query: dict[str, Any] = {"topic_id": None}
+        if since is not None:
+            query["published_at"] = {"$gte": since}
+
+        cursor = self.articles.find(query).sort(
+            [("published_at", pymongo.ASCENDING), ("url_hash", pymongo.ASCENDING)]
+        )
+        if limit is not None and limit > 0:
+            cursor = cursor.limit(limit)
+        return list(cursor)
+
     def get_active_topics(self) -> list[dict[str, Any]]:
         """Fetch all active topics ordered deterministically by `topic_id`."""
         return list(
@@ -444,7 +446,9 @@ class NewsDatabaseRepository:
         articles_updated = 0
         if article_ops:
             article_res = self.articles.bulk_write(article_ops, ordered=False)
-            articles_updated = int(getattr(article_res, "modified_count", len(article_ops)))
+            articles_updated = int(
+                getattr(article_res, "modified_count", len(article_ops))
+            )
 
         topic_ops: list[UpdateOne] = []
         for topic in result.updated_topics:
@@ -533,6 +537,62 @@ class NewsDatabaseRepository:
             return 0
         self.topics.bulk_write(ops, ordered=False)
         return len(ops)
+
+    def get_daily_stats_for_topics(
+        self,
+        topic_ids: Sequence[str],
+        since_date: Optional[str] = None,
+        before_date: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch persisted `topic_daily_stats` rows for `topic_ids` within a date range."""
+        ids = [tid for tid in topic_ids if tid]
+        if not ids:
+            return []
+
+        query: dict[str, Any] = {"topic_id": {"$in": ids}}
+        date_filter: dict[str, str] = {}
+        if since_date is not None:
+            date_filter["$gte"] = since_date
+        if before_date is not None:
+            date_filter["$lt"] = before_date
+        if date_filter:
+            query["date"] = date_filter
+
+        return list(
+            self.daily_stats.find(query, {"_id": 0}).sort(
+                [("date", pymongo.ASCENDING), ("topic_id", pymongo.ASCENDING)]
+            )
+        )
+
+    def upsert_daily_stats(
+        self,
+        stats: Sequence[Union[dict[str, Any], TopicDailyStatsDocument]],
+    ) -> int:
+        """Validate and idempotently upsert Gold-layer `topic_daily_stats` documents."""
+        if not stats:
+            return 0
+        ops: list[UpdateOne] = []
+        for item in stats:
+            doc = (
+                item
+                if isinstance(item, TopicDailyStatsDocument)
+                else TopicDailyStatsDocument(**item)
+            )
+            payload = doc.model_dump()
+            ops.append(
+                UpdateOne(
+                    {
+                        "topic_id": payload["topic_id"],
+                        "date": payload["date"],
+                    },
+                    {"$set": payload},
+                    upsert=True,
+                )
+            )
+        res = self.daily_stats.bulk_write(ops, ordered=False)
+        upserted = int(getattr(res, "upserted_count", 0))
+        modified = int(getattr(res, "modified_count", 0))
+        return upserted + modified if (upserted or modified) else len(ops)
 
     def archive_stale_topics(self, cutoff_time: datetime) -> int:
         """Mark active topics older than `cutoff_time` as `archived`."""
