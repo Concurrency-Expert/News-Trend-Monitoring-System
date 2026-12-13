@@ -41,9 +41,10 @@ class NewsIngestionPipeline:
             logger.warning(f"[{source}] RSS fetch error: {e}")
 
          # discovery: Scraping index news
-        
+
+        strategy = ScraperFactory.get_strategy(source)
         try:
-            strategy = ScraperFactory.get_strategy(source)
+
             index_urls = strategy.extract_index_urls()
             for url in index_urls:
                 url_hash = generate_url_hash(url)
@@ -103,7 +104,6 @@ class NewsIngestionPipeline:
 
         # scraping: scrape detail news based on the new url candidates
 
-        strategy = ScraperFactory.get_strategy(source)
         saved_count = 0
         for item in new_url_candidates:
             url = item["url"]
@@ -118,9 +118,11 @@ class NewsIngestionPipeline:
                 final_title = (
                     detail.get("title") or item.get("title") or "Tanpa Judul"
                 )
-                final_published_at = item.get(
-                    "published_at"
-                ) or datetime.now(timezone.utc)
+                final_published_at = (
+                    detail.get("published_at")
+                    or item.get("published_at")
+                    or datetime.now(timezone.utc)
+                )
 
                 # validasi format dokumen sesuai skema MongoDB
                 doc = ArticleDocument(
