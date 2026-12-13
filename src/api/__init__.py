@@ -15,6 +15,7 @@ from src.api.schemas import (
     TrendTopicItem,
     TrendsResponse,
     TrendWindow,
+    VocabularyStateDocument,
 )
 
 __all__ = [
@@ -32,4 +33,5 @@ __all__ = [
     "TrendTopicItem",
     "TrendWindow",
     "TrendsResponse",
+    "VocabularyStateDocument",
 ]
