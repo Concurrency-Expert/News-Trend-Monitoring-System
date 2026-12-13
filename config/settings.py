@@ -50,14 +50,18 @@ class Settings(BaseSettings):
     }
 
     # NLP CLUSTERING CONFIGURATION (Phase 2)
-    NLP_SIMILARITY_THRESHOLD: float = 0.35
+    NLP_SIMILARITY_THRESHOLD: float = 0.32
     NLP_MIN_CLUSTER_SIZE: int = 2
     NLP_TOP_KEYWORDS: int = 8
     NLP_LABEL_KEYWORDS: int = 2
-    NLP_MAX_FEATURES: int = 5000
-    NLP_TITLE_WEIGHT: int = 3
+    NLP_MAX_FEATURES: int = 15000
+    NLP_TITLE_WEIGHT: float = 2.0
     NLP_USE_STEMMING: bool = True
-    NLP_NGRAM_MAX: int = 1
+    NLP_NGRAM_MAX: int = 2
+    NLP_MIN_NGRAM_DF: int = 2
+    NLP_MAX_DF_RATIO: float = 0.60
+    NLP_ENABLE_CLUSTER_MERGE: bool = True
+    NLP_ENABLE_SINGLETON_RESCUE: bool = True
     NLP_VOCAB_REBUILD_RATIO: float = 0.95
     NLP_LOOKBACK_HOURS: int = 48
     NLP_ARCHIVE_AFTER_HOURS: int = 48
