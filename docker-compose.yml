@@ -142,12 +142,15 @@ services:
     environment:
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB_NAME: ${MONGO_DB_NAME:-news_monitoring_db}
+      API_BASE_URL: http://api:8000
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-dashboard-development-only}
     depends_on:
       mongodb:
         condition: service_healthy
+      api:
+        condition: service_started
     logging: *default-logging
 
 volumes:

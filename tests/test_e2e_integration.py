@@ -234,10 +234,23 @@ class _InMemoryCollection:
                             gdoc[out_field] = _resolve_expr(
                                 members[0], agg_expr["$first"]
                             )
+                        elif "$max" in agg_expr:
+                            vals = [
+                                _resolve_expr(m, agg_expr["$max"])
+                                for m in members
+                            ]
+                            non_null = [v for v in vals if v is not None]
+                            gdoc[out_field] = max(non_null) if non_null else None
                         elif "$sum" in agg_expr:
                             target = agg_expr["$sum"]
                             if isinstance(target, (int, float)):
                                 gdoc[out_field] = len(members) * target
+                            elif isinstance(target, dict) and "$cond" in target:
+                                cond_expr, true_val, false_val = target["$cond"]
+                                gdoc[out_field] = sum(
+                                    true_val if _resolve_expr(m, cond_expr) else false_val
+                                    for m in members
+                                )
                             else:
                                 gdoc[out_field] = sum(
                                     _resolve_expr(m, target) or 0 for m in members
@@ -482,6 +495,8 @@ def test_end_to_end_bronze_silver_gold_to_fastapi_serving() -> None:
     assert top_item.window_volume == 8  # 2 (Day 1) + 6 (Day 2)
     assert top_item.baseline_7d == 2.0
     assert top_item.growth_rate == 133.33  # (6 - 2.0) / (2.0 + 1.0) * 100
+    assert top_item.peak_growth_rate == 200.0
+    assert top_item.trending_days == 1
     assert top_item.is_trending is True
 
     topic_id = top_item.topic_id
