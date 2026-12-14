@@ -158,8 +158,9 @@ class TrendCalculator:
             tid = str(row.get("topic_id") or "").strip()
             row_date = str(row.get("date") or "").strip()
             if tid and row_date and row_date < target_date:
+                hist_raw = row.get("daily_volume")
                 persisted_by_topic.setdefault(tid, {})[row_date] = int(
-                    row.get("v_24h", 0)
+                    hist_raw if hist_raw is not None else row.get("v_24h", 0)
                 )
 
         stats_docs: list[dict[str, Any]] = []
@@ -172,6 +173,7 @@ class TrendCalculator:
 
             member_articles = articles_by_topic.get(tid, [])
             v_24h = 0
+            daily_volume = 0
             daily_counts: dict[str, int] = {}
 
             for article in member_articles:
@@ -182,7 +184,9 @@ class TrendCalculator:
                 if v24_cutoff <= pub_dt <= now:
                     v_24h += 1
                 art_day = pub_dt.date()
-                if art_day < target_day:
+                if art_day == target_day:
+                    daily_volume += 1
+                elif art_day < target_day:
                     day_key = art_day.strftime("%Y-%m-%d")
                     daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
 
@@ -239,6 +243,7 @@ class TrendCalculator:
                     "topic_id": tid,
                     "date": target_date,
                     "v_24h": v_24h,
+                    "daily_volume": daily_volume,
                     "baseline_7d": baseline_7d,
                     "baseline_14d": baseline_14d,
                     "growth_rate": growth_rate,

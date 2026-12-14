@@ -25,7 +25,10 @@ def run_cycle(
     if run_ingestion:
         try:
             logger.info("Scheduled ingestion cycle started.")
-            summary = ingestion_factory().run()
+            ing_pipeline = ingestion_factory()
+            if hasattr(ing_pipeline, "default_trigger"):
+                ing_pipeline.default_trigger = "scheduler"
+            summary = ing_pipeline.run()
             logger.info("Scheduled ingestion cycle finished: %s", summary)
         except Exception:
             logger.exception("Scheduled ingestion cycle failed.")
@@ -33,7 +36,10 @@ def run_cycle(
     if run_analytics:
         try:
             logger.info("Scheduled analytics cycle started.")
-            summary = analytics_factory().run()
+            ana_pipeline = analytics_factory()
+            if hasattr(ana_pipeline, "default_trigger"):
+                ana_pipeline.default_trigger = "scheduler"
+            summary = ana_pipeline.run()
             logger.info("Scheduled analytics cycle finished: %s", summary)
         except Exception:
             logger.exception("Scheduled analytics cycle failed.")

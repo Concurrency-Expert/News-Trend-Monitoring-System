@@ -1,3 +1,3 @@
-<div id="pipeline-fragment" data-dag="{{ dag_filter }}" data-status="{{ status_filter }}" data-date-label="{% if latest_run_at %}{{ latest_run_at|date:'d M Y H:i' }} UTC{% else %}Airflow DAG{% endif %}">
+<div id="pipeline-fragment" data-dag="{{ dag_filter }}" data-status="{{ status_filter }}" data-trigger="{{ trigger_filter }}" data-date-label="{% if latest_run_at %}{{ latest_run_at|date:'d M Y H:i' }} UTC{% else %}Airflow DAG{% endif %}">
   {% block content %}{% endblock %}
 </div>
