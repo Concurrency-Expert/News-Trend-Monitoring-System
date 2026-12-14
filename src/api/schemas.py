@@ -123,6 +123,8 @@ class TrendTopicItem(BaseModel):
     baseline_7d: float = Field(default=0.0, ge=0.0)
     baseline_14d: float = Field(default=0.0, ge=0.0)
     growth_rate: float = 0.0
+    peak_growth_rate: Optional[float] = None
+    trending_days: int = Field(default=0, ge=0)
     is_trending: bool = False
     last_updated_at: Optional[datetime] = None
 

@@ -331,6 +331,28 @@ def test_daily_stats_repository_trends_and_history() -> None:
         "$gte": "2026-11-01",
         "$lte": "2026-11-14",
     }
+    group_stage = next(s["$group"] for s in pipeline if "$group" in s)
+    sort_stage = next(s["$sort"] for s in pipeline if "$sort" in s and "is_trending" in s["$sort"])
+    assert group_stage["is_trending"] == {"$max": "$is_trending"}
+    assert group_stage["peak_growth_rate"] == {"$max": "$growth_rate"}
+    assert "trending_days" in group_stage
+    assert list(sort_stage.keys()) == [
+        "is_trending",
+        "trending_days",
+        "peak_growth_rate",
+        "article_count",
+        "topic_id",
+    ]
+
+    # 24h uses latest is_trending ($first) while 7d and 14d share the same unified sort order
+    repo.daily_stats.get_trends(window="24h", limit=10)
+    p24 = collections["topic_daily_stats"].aggregate.call_args[0][0]
+    assert next(s["$group"] for s in p24 if "$group" in s)["is_trending"] == {"$first": "$is_trending"}
+
+    repo.daily_stats.get_trends(window="7d", limit=10)
+    p7 = collections["topic_daily_stats"].aggregate.call_args[0][0]
+    s7 = next(s["$sort"] for s in p7 if "$sort" in s and "is_trending" in s["$sort"])
+    assert list(s7.keys()) == list(sort_stage.keys())
 
     with pytest.raises(ValueError):
         repo.daily_stats.get_trends(window="30d")  # type: ignore[arg-type]
