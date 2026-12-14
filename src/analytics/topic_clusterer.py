@@ -25,23 +25,35 @@ _TOKEN_EXTRACT_RE = re.compile(
     r"\b(?:[a-zA-Z]+[0-9]+[a-zA-Z0-9]*|[0-9]+[a-zA-Z]+[a-zA-Z0-9]*|[a-zA-Z]{2,})\b"
 )
 
+def _to_stdlib_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
+        utc_dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        utc_dt = dt.astimezone(timezone.utc)
+    # Strip datetime subclasses (e.g. Airflow's pendulum.DateTime) to plain stdlib datetime
+    return datetime(
+        utc_dt.year,
+        utc_dt.month,
+        utc_dt.day,
+        utc_dt.hour,
+        utc_dt.minute,
+        utc_dt.second,
+        utc_dt.microsecond,
+        tzinfo=timezone.utc,
+    )
+
 
 def _parse_utc_datetime(value: Any, fallback: datetime) -> datetime:
     """Normalize datetime or ISO-8601 string into timezone-aware UTC datetime."""
     if isinstance(value, datetime):
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+        return _to_stdlib_utc(value)
     if isinstance(value, str) and value.strip():
         try:
             parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-            if parsed.tzinfo is None:
-                return parsed.replace(tzinfo=timezone.utc)
-            return parsed.astimezone(timezone.utc)
+            return _to_stdlib_utc(parsed)
         except ValueError:
-            return fallback
-    return fallback
-
+            return _to_stdlib_utc(fallback)
+    return _to_stdlib_utc(fallback)
 
 def _extract_article_key(article: dict[str, Any]) -> str:
     """Return unique article key preferring `url_hash` with `_id` fallback."""
