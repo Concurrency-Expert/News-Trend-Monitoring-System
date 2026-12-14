@@ -20,4 +20,5 @@ TEMPLATES = [{
 }]
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+TIME_ZONE = "UTC"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

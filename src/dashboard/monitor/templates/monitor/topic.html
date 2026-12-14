@@ -5,12 +5,12 @@
   <a class="back-link" href="{% url 'overview' %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}"><span aria-hidden="true">←</span> Kembali ke dashboard</a>
   <span class="eyebrow-pill"><span class="eyebrow-dot"></span>RINCIAN TOPIK</span>
   <h1>{{ label }}</h1>
-  <p>{{ day|date:'d M Y' }} UTC{% if source %} <span class="detail-separator">/</span> {{ source }}{% endif %}</p>
+  <p>{% if window == 'all' %}Seluruh artikel dalam topik ini{% elif window == '7d' %}7 hari terakhir hingga {{ day|date:'d M Y' }} UTC{% elif window == '14d' %}14 hari terakhir hingga {{ day|date:'d M Y' }} UTC{% else %}{{ day|date:'d M Y' }} UTC{% endif %}{% if source %} <span class="detail-separator">/</span> {{ source }}{% endif %}</p>
   {% if keywords %}<div class="keyword-list" aria-label="Kata kunci">{% for keyword in keywords %}<span>{{ keyword }}</span>{% endfor %}</div>{% endif %}
 </section>
 {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
 <section class="panel article-panel" aria-labelledby="article-title">
-  <div class="section-heading panel-heading"><div><span class="section-index">ARTIKEL SUMBER</span><h2 id="article-title">{{ articles|length }} artikel ditampilkan</h2></div><span class="panel-tag">MAKS. 100 TERBARU</span></div>
+  <div class="section-heading panel-heading"><div><span class="section-index">ARTIKEL SUMBER</span><h2 id="article-title">{{ articles|length }} artikel ditampilkan</h2></div><span class="panel-tag">{% if window == 'all' %}SELURUH ARTIKEL TOPIK{% else %}MAKS. 100 TERBARU{% endif %}</span></div>
   <div class="article-list">
     {% for article in articles %}
     <article class="article">
@@ -20,4 +20,24 @@
     {% empty %}<p class="empty-row">Belum ada artikel untuk topik dan periode ini.</p>{% endfor %}
   </div>
 </section>
+{% if history %}
+<section class="panel history-panel" aria-labelledby="history-title">
+  <div class="section-heading panel-heading"><div><span class="section-index">RIWAYAT TREN</span><h2 id="history-title">Statistik 14 hari terakhir</h2></div><span class="panel-tag">FASTAPI /HISTORY</span></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Tanggal</th><th scope="col">Volume 24j</th><th scope="col">Baseline 7h</th><th scope="col">Baseline 14h</th><th scope="col">Growth</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+      {% for point in history %}
+      <tr{% if point.is_trending %} class="is-trending-row"{% endif %}>
+        <td data-label="Tanggal">{{ point.date }}</td>
+        <td data-label="Volume 24j">{{ point.v_24h }}</td>
+        <td data-label="Baseline 7h">{{ point.baseline_7d|floatformat:2 }}</td>
+        <td data-label="Baseline 14h">{{ point.baseline_14d|floatformat:2 }}</td>
+        <td data-label="Growth" class="metric-cell">{{ point.growth_rate|floatformat:1 }}%</td>
+        <td data-label="Status">{% if point.is_trending %}<span class="trending-badge">TRENDING</span>{% else %}Normal{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
 {% endblock %}

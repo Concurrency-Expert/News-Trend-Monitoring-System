@@ -249,6 +249,28 @@ class TopicDailyStatsRepository:
             "%Y-%m-%d"
         )
 
+        is_trending_expr: dict[str, Any] = (
+            {"$first": "$is_trending"}
+            if window == "24h"
+            else {"$max": "$is_trending"}
+        )
+
+        if window == "24h":
+            sort_stage: dict[str, int] = {
+                "is_trending": -1,
+                "growth_rate": -1,
+                "window_volume": -1,
+                "topic_id": 1,
+            }
+        else:
+            sort_stage = {
+                "is_trending": -1,
+                "trending_days": -1,
+                "peak_growth_rate": -1,
+                "article_count": -1,
+                "topic_id": 1,
+            }
+
         pipeline: list[dict[str, Any]] = [
             {"$match": {"date": {"$gte": start_date, "$lte": latest_date}}},
             {"$sort": {"date": -1}},
@@ -262,7 +284,11 @@ class TopicDailyStatsRepository:
                     "baseline_7d": {"$first": "$baseline_7d"},
                     "baseline_14d": {"$first": "$baseline_14d"},
                     "growth_rate": {"$first": "$growth_rate"},
-                    "is_trending": {"$first": "$is_trending"},
+                    "peak_growth_rate": {"$max": "$growth_rate"},
+                    "trending_days": {
+                        "$sum": {"$cond": ["$is_trending", 1, 0]}
+                    },
+                    "is_trending": is_trending_expr,
                 }
             },
             {
@@ -299,17 +325,12 @@ class TopicDailyStatsRepository:
                     "baseline_7d": 1,
                     "baseline_14d": 1,
                     "growth_rate": 1,
+                    "peak_growth_rate": 1,
+                    "trending_days": 1,
                     "is_trending": 1,
                 }
             },
-            {
-                "$sort": {
-                    "is_trending": -1,
-                    "growth_rate": -1,
-                    "window_volume": -1,
-                    "topic_id": 1,
-                }
-            },
+            {"$sort": sort_stage},
             {"$limit": max(1, limit)},
         ]
         return list(self.collection.aggregate(pipeline))
