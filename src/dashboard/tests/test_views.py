@@ -1,11 +1,18 @@
 from datetime import date, datetime, timezone
+import os
+from pathlib import Path
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, Client
 from pymongo.errors import ServerSelectionTimeoutError
 
 from monitor.data import _safe_url
-from monitor.pipeline_data import build_pipeline_error_context
+from monitor.pipeline_data import (
+    _discover_dag_specs,
+    _find_dags_dir,
+    _humanize_cron,
+    build_pipeline_error_context,
+)
 from components.charts import build_daily_chart
 from components.kpi_cards import build_kpi_cards
 
@@ -138,8 +145,9 @@ class DashboardTests(SimpleTestCase):
             "dag_options": ["news_ingestion_pipeline", "news_analytics_pipeline"],
             "dag_filter": "",
             "status_filter": "",
+            "trigger_filter": "",
             "cards": [
-                {"key": "dag_count", "label": "DAG Terdaftar", "value": 2, "hint": "2 DAG"},
+                {"key": "dag_count", "label": "DAG Terdaftar", "value": 2, "hint": "Ingestion (0,30 * * * *) · Analytics (5,35 * * * *)"},
                 {"key": "success_rate", "label": "Keberhasilan Run", "value": "100%", "hint": "2 dari 2"},
                 {"key": "unassigned_articles", "label": "Antrean Artikel", "value": 119, "hint": "Menunggu NLP"},
                 {"key": "vocab_saturation", "label": "Saturasi Vocab", "value": "60.7%", "hint": "9.108 / 15.000"},
@@ -147,6 +155,7 @@ class DashboardTests(SimpleTestCase):
             "stages": [
                 {"code": "BRONZE", "title": "Ingestion", "subtitle": "RSS + Index", "metric": "176 artikel", "detail": "4 portal", "status": "ok"},
                 {"code": "SILVER", "title": "NLP Clustering", "subtitle": "TF-IDF", "metric": "22 topik aktif", "detail": "32.4% terklaster", "status": "ok"},
+                {"code": "SERVING", "title": "API & Monitor", "subtitle": "FastAPI + Django UI", "metric": "API Online", "detail": "Database connected", "status": "ok"},
             ],
             "portals": [
                 {"source": "cnbc", "count": 78, "percentage": 44.3, "latest_published_at": now},
@@ -186,40 +195,112 @@ class DashboardTests(SimpleTestCase):
                     "finished_at": now,
                     "duration_display": "6.63 dtk",
                     "output_summary": "57/175 terklaster · 22 topik aktif · 22 daily stats",
+                    "detail_items": [
+                        {"label": "Artikel Terklaster", "value": "57"},
+                        {"label": "Total Topik Aktif", "value": "22"},
+                    ],
                     "error_message": None,
                 }
             ],
+            "filtered_run_count": 1,
+            "total_runs": 2,
             "has_runs": True,
             "latest_run_at": now,
             "db_connected": True,
+            "airflow_health": {
+                "reachable": True,
+                "status": "healthy",
+                "badge": "success",
+                "label": "Airflow 3.4 Online · Scheduler Aktif",
+                "metadatabase": "healthy",
+                "scheduler": "healthy",
+                "dag_processor": "healthy",
+            },
+            "fallback_scheduler": {
+                "ingestion_seconds": 10800,
+                "analytics_seconds": 1800,
+                "ingestion_label": "3 jam",
+                "analytics_label": "30 menit",
+            },
+            "api_health": {
+                "reachable": True,
+                "stage_status": "ok",
+                "metric": "API Online",
+                "detail": "Database connected",
+            },
         }
         response = self.client.get("/pipeline/")
         self.assertEqual(response.status_code, 200)
-        load.assert_called_once_with(dag_filter="", status_filter="")
+        load.assert_called_once_with(
+            dag_filter="", status_filter="", trigger_filter=""
+        )
         self.assertContains(response, "Airflow &amp; DAG")
         self.assertContains(response, "news_ingestion_pipeline")
         self.assertContains(response, "news_analytics_pipeline")
+        self.assertContains(response, "API Online")
+        self.assertContains(response, "Airflow 3.4 Online")
         self.assertContains(response, "9.108 / 15.000")
         self.assertContains(response, "57/175 terklaster")
+        self.assertContains(response, "Lihat rincian metrik")
 
     @patch("monitor.views.load_pipeline_overview")
     def test_pipeline_monitor_ajax_filter_returns_fragment(self, load):
         load.return_value = build_pipeline_error_context(
-            dag_filter="news_analytics_pipeline", status_filter="success", error=""
+            dag_filter="news_analytics_pipeline",
+            status_filter="success",
+            trigger_filter="scheduler",
+            error="",
         )
         load.return_value["db_connected"] = True
         response = self.client.get(
-            "/pipeline/?dag=news_analytics_pipeline&status=success",
+            "/pipeline/?dag=news_analytics_pipeline&status=success&trigger=scheduler",
             HTTP_X_REQUESTED_WITH="XMLHttpRequest",
         )
         self.assertEqual(response.status_code, 200)
         load.assert_called_once_with(
-            dag_filter="news_analytics_pipeline", status_filter="success"
+            dag_filter="news_analytics_pipeline",
+            status_filter="success",
+            trigger_filter="scheduler",
         )
         self.assertContains(response, 'id="pipeline-fragment"')
         self.assertContains(response, 'data-dag="news_analytics_pipeline"')
+        self.assertContains(response, 'data-trigger="scheduler"')
         self.assertNotContains(response, "<html")
         self.assertNotContains(response, 'src="/static/monitor/pipeline.js"')
+
+    @patch("monitor.views.load_pipeline_overview")
+    def test_pipeline_monitor_normalizes_invalid_status_and_trigger(self, load):
+        load.return_value = build_pipeline_error_context(error="")
+        load.return_value["db_connected"] = True
+        response = self.client.get("/pipeline/?status=invalid&trigger=bogus")
+        self.assertEqual(response.status_code, 200)
+        load.assert_called_once_with(
+            dag_filter="", status_filter="", trigger_filter=""
+        )
+
+    def test_pipeline_dynamic_env_schedules_and_cron_humanizer(self):
+        self.assertEqual(_humanize_cron("0,30 * * * *"), "Setiap 30 menit (:00 & :30)")
+        self.assertEqual(_humanize_cron("5,35 * * * *"), "Setiap 30 menit (:05 & :35)")
+        self.assertEqual(_humanize_cron("10,40 * * * *"), "Setiap 30 menit (:10 & :40)")
+        self.assertEqual(_humanize_cron("*/15 * * * *"), "Setiap 15 menit")
+        with patch.dict(
+            os.environ,
+            {
+                "AIRFLOW_INGESTION_SCHEDULE": "0,30 * * * *",
+                "AIRFLOW_ANALYTICS_SCHEDULE": "5,35 * * * *",
+            },
+        ):
+            specs = {d["dag_id"]: d for d in _discover_dag_specs()}
+        self.assertEqual(specs["news_ingestion_pipeline"]["schedule"], "0,30 * * * *")
+        self.assertEqual(
+            specs["news_ingestion_pipeline"]["schedule_label"],
+            "Setiap 30 menit (:00 & :30)",
+        )
+        self.assertEqual(specs["news_analytics_pipeline"]["schedule"], "5,35 * * * *")
+        self.assertEqual(
+            specs["news_analytics_pipeline"]["schedule_label"],
+            "Setiap 30 menit (:05 & :35)",
+        )
 
     @patch("monitor.views.load_pipeline_overview", side_effect=ServerSelectionTimeoutError("down"))
     def test_pipeline_monitor_database_outage_has_visible_status(self, _load):
@@ -235,3 +316,12 @@ class DashboardTests(SimpleTestCase):
         response = self.client.get("/pipeline/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Belum ada riwayat eksekusi di koleksi")
+
+    def test_find_dags_dir_handles_shallow_container_path(self):
+        self.assertIsNone(_find_dags_dir(Path("/app/monitor/pipeline_data.py")))
+        with patch("monitor.pipeline_data._find_dags_dir", return_value=None):
+            specs = _discover_dag_specs()
+        self.assertEqual(
+            [item["dag_id"] for item in specs],
+            ["news_ingestion_pipeline", "news_analytics_pipeline"],
+        )

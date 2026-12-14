@@ -248,6 +248,11 @@ class TopicDailyStatsRepository:
         start_date = (anchor_dt - timedelta(days=window_days - 1)).strftime(
             "%Y-%m-%d"
         )
+        window_volume_expr = (
+            {"$first": "$v_24h"}
+            if window_days == 1
+            else {"$sum": {"$ifNull": ["$daily_volume", "$v_24h"]}}
+        )
 
         pipeline: list[dict[str, Any]] = [
             {"$match": {"date": {"$gte": start_date, "$lte": latest_date}}},
@@ -258,7 +263,7 @@ class TopicDailyStatsRepository:
                     "topic_id": {"$first": "$topic_id"},
                     "date": {"$first": "$date"},
                     "v_24h": {"$first": "$v_24h"},
-                    "window_volume": {"$sum": "$v_24h"},
+                    "window_volume": window_volume_expr,
                     "baseline_7d": {"$first": "$baseline_7d"},
                     "baseline_14d": {"$first": "$baseline_14d"},
                     "growth_rate": {"$first": "$growth_rate"},
@@ -325,6 +330,7 @@ class TopicDailyStatsRepository:
                     "_id": 0,
                     "date": 1,
                     "v_24h": 1,
+                    "daily_volume": 1,
                     "baseline_7d": 1,
                     "baseline_14d": 1,
                     "growth_rate": 1,

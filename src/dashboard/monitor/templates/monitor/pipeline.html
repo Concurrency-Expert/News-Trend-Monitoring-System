@@ -10,7 +10,7 @@
     <span class="eyebrow-pill"><span class="eyebrow-dot"></span>ORKESTRASI AIRFLOW</span>
     <h1 id="page-title">Airflow &amp; DAG<br>Pipeline <em>Monitor.</em></h1>
     <p class="hero-description">Pantau jadwal DAG, status eksekusi batch, aliran data Medallion (Bronze, Silver, Gold), serta kesehatan vocabulary TF-IDF dalam satu tampilan.</p>
-    <div class="hero-status"><span class="status-dot" aria-hidden="true"></span>{% if error %}Koneksi MongoDB terganggu{% elif has_runs %}Telemetri DAG tersedia ({{ dags|length }} DAG terdaftar){% else %}DAG terdaftar · menunggu run pertama{% endif %}</div>
+    <div class="hero-status"><span class="status-dot" aria-hidden="true"></span>{% if error %}Koneksi MongoDB terganggu{% elif has_runs %}Telemetri tersedia ({{ dags|length }} DAG) · {{ airflow_health.label }}{% else %}DAG terdaftar · {{ airflow_health.label }}{% endif %}</div>
   </div>
   <div class="hero-visual" aria-label="Topologi alur Airflow DAG">
     <div class="visual-header"><span>ORCHESTRATOR / 01</span><span aria-hidden="true">↗</span></div>
@@ -52,16 +52,27 @@
         <option value="running" {% if status_filter == 'running' %}selected{% endif %}>Berjalan (running)</option>
       </select>
     </label>
+    <label><span class="filter-label">Trigger</span>
+      <select name="trigger">
+        <option value="">Semua trigger</option>
+        <option value="airflow" {% if trigger_filter == 'airflow' %}selected{% endif %}>airflow</option>
+        <option value="scheduler" {% if trigger_filter == 'scheduler' %}selected{% endif %}>scheduler</option>
+        <option value="manual" {% if trigger_filter == 'manual' %}selected{% endif %}>manual</option>
+      </select>
+    </label>
     <button class="primary-button" type="submit">Terapkan <span aria-hidden="true">→</span></button>
-    <a class="reset-link" href="{% url 'pipeline_monitor' %}">Atur ulang</a>
+    <div class="filter-actions">
+      <button class="refresh-button" type="button">Muat ulang</button>
+      <a class="reset-link" href="{% url 'pipeline_monitor' %}">Atur ulang</a>
+    </div>
   </form>
 </section>
 
 {% if error %}<div class="notice error" role="alert">{{ error }}</div>
-{% elif not has_runs %}<div class="notice">Belum ada riwayat eksekusi di koleksi <code>pipeline_runs</code>. Jalankan <code>python -m src.ingestion.pipeline</code> atau <code>python -m src.analytics.pipeline</code> untuk mencatat run pertama.</div>{% endif %}
+{% elif not has_runs %}<div class="notice">Belum ada riwayat eksekusi di koleksi <code>pipeline_runs</code>. Jalankan <code>python -m src.ingestion.pipeline</code>, <code>python -m src.analytics.pipeline</code>, atau scheduler untuk mencatat run pertama.</div>{% endif %}
 
 <section class="summary-section" aria-labelledby="summary-title">
-  <div class="section-heading"><div><span class="section-index">02 / RINGKASAN</span><h2 id="summary-title">Status operasional</h2></div><span>{% if latest_run_at %}Run terakhir {{ latest_run_at|date:'d M Y H:i' }} UTC{% else %}Menunggu telemetri run{% endif %}</span></div>
+  <div class="section-heading"><div><span class="section-index">02 / RINGKASAN</span><h2 id="summary-title">Status operasional</h2></div><span>Metrik global · {% if latest_run_at %}Run terakhir {{ latest_run_at|date:'d M Y H:i' }} UTC{% else %}Menunggu telemetri run{% endif %}</span></div>
   <div class="kpis">
     {% for card in cards %}
     <div class="kpi-card">
@@ -75,13 +86,32 @@
 </section>
 
 <section class="panel" aria-labelledby="dag-title">
-  <div class="section-heading panel-heading"><div><span class="section-index">03 / ARSITEKTUR DAG</span><h2 id="dag-title">Alur Medallion &amp; definisi DAG</h2></div><span class="panel-tag">AIRFLOW DAGS</span></div>
-  <p class="section-description">Ketergantungan antar-layer dari pengambilan berita hingga penyajian API dan dashboard, beserta jadwal masing-masing DAG.</p>
+  <div class="section-heading panel-heading"><div><span class="section-index">03 / ARSITEKTUR DAG</span><h2 id="dag-title">Alur Medallion &amp; definisi DAG</h2></div><span class="panel-tag">{{ airflow_health.label }}</span></div>
+  <p class="section-description">Ketergantungan antar-layer dari pengambilan berita hingga penyajian API dan dashboard, beserta jadwal Airflow dan fallback scheduler.</p>
+
+  <div class="orch-strip" aria-label="Status orkestrator dan fallback scheduler">
+    <div class="orch-item">
+      <span class="orch-label">Airflow 3.4 API</span>
+      <span class="status-badge is-{{ airflow_health.badge }}">{% if airflow_health.reachable %}{{ airflow_health.status }}{% else %}offline{% endif %}</span>
+    </div>
+    <div class="orch-item">
+      <span class="orch-label">Scheduler / DB</span>
+      <strong>{{ airflow_health.scheduler }} · {{ airflow_health.metadatabase }}</strong>
+    </div>
+    <div class="orch-item">
+      <span class="orch-label">DAG Processor</span>
+      <strong>{{ airflow_health.dag_processor }}</strong>
+    </div>
+    <div class="orch-item">
+      <span class="orch-label">Fallback Scheduler (<code>src.scheduler</code>)</span>
+      <strong>Ingestion {{ fallback_scheduler.ingestion_label }} · Analytics {{ fallback_scheduler.analytics_label }}</strong>
+    </div>
+  </div>
 
   {% if stages %}
   <div class="dag-flow" role="list" aria-label="Tahapan pipeline Medallion">
     {% for st in stages %}
-    <div class="flow-step{% if st.status == 'ok' %} is-ok{% endif %}" role="listitem">
+    <div class="flow-step{% if st.status == 'ok' %} is-ok{% elif st.status == 'warn' %} is-warn{% elif st.status == 'offline' %} is-offline{% endif %}" role="listitem">
       <span class="flow-code">{{ st.code }}</span>
       <strong>{{ st.title }}</strong>
       <span class="flow-metric">{{ st.metric }}</span>
@@ -136,8 +166,8 @@
             <span class="meter-name">{{ portal.source }}</span>
             <span class="meter-stat">{{ portal.count }} artikel ({{ portal.percentage }}%)</span>
           </div>
-          <div class="meter-track" role="progressbar" aria-valuenow="{{ portal.percentage }}" aria-valuemin="0" aria-valuemax="100" aria-label="Porsi artikel {{ portal.source }}">
-            <div class="meter-fill" style="width: {{ portal.percentage }}%;"></div>
+          <div class="meter-track" role="progressbar" aria-valuenow="{{ portal.percentage|stringformat:'g' }}" aria-valuemin="0" aria-valuemax="100" aria-label="Porsi artikel {{ portal.source }}">
+            <div class="meter-fill" style="width: {{ portal.percentage|stringformat:'g' }}%;"></div>
           </div>
           {% if portal.latest_published_at %}<small class="meter-sub">Artikel terbaru: {{ portal.latest_published_at|date:'d M Y H:i' }} UTC</small>{% endif %}
         </div>
@@ -155,8 +185,8 @@
           <span class="meter-name">Kapasitas Vocabulary TF-IDF</span>
           <span class="meter-stat">{{ nlp_health.terms_display }} / {{ nlp_health.max_features_display }} ({{ nlp_health.saturation_pct }}%)</span>
         </div>
-        <div class="meter-track" role="progressbar" aria-valuenow="{{ nlp_health.saturation_pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Saturasi vocabulary TF-IDF">
-          <div class="meter-fill" style="width: {{ nlp_health.saturation_pct }}%;"></div>
+        <div class="meter-track" role="progressbar" aria-valuenow="{{ nlp_health.saturation_pct|stringformat:'g' }}" aria-valuemin="0" aria-valuemax="100" aria-label="Saturasi vocabulary TF-IDF">
+          <div class="meter-fill" style="width: {{ nlp_health.saturation_pct|stringformat:'g' }}%;"></div>
           <span class="meter-threshold" title="Batas auto-rebuild 95%"></span>
         </div>
         <small class="meter-sub">Auto-rebuild otomatis memicu pembersihan saat menyentuh 95%.</small>
@@ -175,8 +205,8 @@
 {% endif %}
 
 <section class="panel ranking-panel" aria-labelledby="runs-title">
-  <div class="section-heading panel-heading"><div><span class="section-index">05 / RIWAYAT EKSEKUSI</span><h2 id="runs-title">Log eksekusi DAG</h2></div><span class="panel-tag">PIPELINE RUNS</span></div>
-  <p class="section-description">Riwayat eksekusi task dari Airflow maupun CLI beserta durasi dan ringkasan output per batch.</p>
+  <div class="section-heading panel-heading"><div><span class="section-index">05 / RIWAYAT EKSEKUSI</span><h2 id="runs-title">Log eksekusi DAG</h2></div><span class="panel-tag">{{ filtered_run_count }} / {{ total_runs }} RUN</span></div>
+  <p class="section-description">Riwayat eksekusi task dari Airflow, fallback scheduler, maupun CLI beserta durasi dan detail metrik per batch.</p>
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">DAG &amp; Task</th><th scope="col">Trigger</th><th scope="col">Status</th><th scope="col">Mulai (UTC)</th><th scope="col">Durasi</th><th scope="col">Ringkasan Output</th></tr></thead>
     <tbody>
@@ -190,7 +220,19 @@
         <td data-label="Status"><span class="status-badge is-{{ run.status }}">{{ run.status_label }}</span></td>
         <td data-label="Mulai (UTC)">{% if run.started_at %}{{ run.started_at|date:'d M Y H:i:s' }}{% else %}—{% endif %}</td>
         <td data-label="Durasi" class="metric-cell">{{ run.duration_display }}</td>
-        <td data-label="Ringkasan Output" class="run-summary">{{ run.output_summary }}</td>
+        <td data-label="Ringkasan Output" class="run-summary">
+          <div>{{ run.output_summary }}</div>
+          {% if run.detail_items %}
+          <details class="run-details">
+            <summary>Lihat rincian metrik</summary>
+            <dl>
+              {% for item in run.detail_items %}
+              <div><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>
+              {% endfor %}
+            </dl>
+          </details>
+          {% endif %}
+        </td>
       </tr>
       {% empty %}<tr><td colspan="6" class="empty-row">Belum ada riwayat eksekusi yang sesuai dengan filter saat ini.</td></tr>{% endfor %}
     </tbody>

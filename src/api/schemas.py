@@ -53,6 +53,7 @@ class TopicDailyStatsDocument(BaseModel):
     topic_id: str = Field(..., min_length=1)
     date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     v_24h: int = Field(..., ge=0)
+    daily_volume: Optional[int] = Field(default=None, ge=0)
     baseline_7d: float = Field(default=0.0, ge=0.0)
     baseline_14d: float = Field(default=0.0, ge=0.0)
     growth_rate: float
@@ -160,6 +161,7 @@ class TopicHistoryPoint(BaseModel):
 
     date: str
     v_24h: int = Field(..., ge=0)
+    daily_volume: Optional[int] = Field(default=None, ge=0)
     baseline_7d: float = Field(default=0.0, ge=0.0)
     baseline_14d: float = Field(default=0.0, ge=0.0)
     growth_rate: float

@@ -59,6 +59,12 @@
   });
 
   main.addEventListener('click', event => {
+    const refresh = event.target.closest('button.refresh-button');
+    if (refresh) {
+      event.preventDefault();
+      update(new URL(window.location.href), false);
+      return;
+    }
     const reset = event.target.closest('a.reset-link');
     if (!reset) return;
     event.preventDefault();

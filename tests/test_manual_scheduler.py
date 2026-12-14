@@ -78,3 +78,25 @@ def test_run_scheduler_supports_ingestion_faster_than_analytics(monkeypatch) -> 
     assert ing.run.call_count == 3
     assert ana.run.call_count == 2
     assert waits == [600.0, 300.0, 300.0]
+
+
+def test_run_cycle_sets_scheduler_default_trigger() -> None:
+    class DummyPipeline:
+        def __init__(self) -> None:
+            self.default_trigger = "manual"
+            self.seen_trigger = None
+
+        def run(self) -> dict[str, int]:
+            self.seen_trigger = self.default_trigger
+            return {"ok": 1}
+
+    ing = DummyPipeline()
+    ana = DummyPipeline()
+    run_cycle(
+        run_ingestion=True,
+        run_analytics=True,
+        ingestion_factory=lambda: ing,  # type: ignore[return-value]
+        analytics_factory=lambda: ana,  # type: ignore[return-value]
+    )
+    assert ing.seen_trigger == "scheduler"
+    assert ana.seen_trigger == "scheduler"

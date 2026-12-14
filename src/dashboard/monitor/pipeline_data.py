@@ -1,8 +1,11 @@
 """Read-only Airflow DAG & Medallion pipeline telemetry queries for Django monitor."""
 import ast
 import copy
+import json
 import os
-from datetime import datetime, timezone
+import re
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from pymongo import DESCENDING, MongoClient
@@ -38,16 +41,28 @@ DEFAULT_DAG_SPECS = [
     },
 ]
 
-_SCHEDULE_LABELS = {
+_EXACT_CRON_LABELS = {
     "0 */3 * * *": "Setiap 3 jam",
     "*/30 * * * *": "Setiap 30 menit",
+    "0,30 * * * *": "Setiap 30 menit (:00 & :30)",
+    "5,35 * * * *": "Setiap 30 menit (:05 & :35)",
+    "10,40 * * * *": "Setiap 30 menit (:10 & :40)",
 }
+
+_EVERY_N_MIN_RE = re.compile(r"^\*/(\d+)\s+\*\s+\*\s+\*\s+\*$")
+_EVERY_N_HOUR_RE = re.compile(r"^0\s+\*/(\d+)\s+\*\s+\*\s+\*$")
+_MINUTE_LIST_RE = re.compile(r"^(\d+(?:,\d+)+)\s+\*\s+\*\s+\*\s+\*$")
 
 _STATUS_LABELS = {
     "success": "Berhasil",
     "failed": "Gagal",
     "running": "Berjalan",
     "idle": "Belum ada run",
+}
+
+_DAG_ENV_SCHEDULE_MAP = {
+    "news_ingestion_pipeline": "AIRFLOW_INGESTION_SCHEDULE",
+    "news_analytics_pipeline": "AIRFLOW_ANALYTICS_SCHEDULE",
 }
 
 
@@ -60,6 +75,51 @@ def _client():
 
 def _format_int(value):
     return f"{int(value):,}".replace(",", ".")
+
+
+def _humanize_cron(expr):
+    cleaned = (expr or "").strip()
+    if not cleaned:
+        return "-"
+    if cleaned in _EXACT_CRON_LABELS:
+        return _EXACT_CRON_LABELS[cleaned]
+    m_min = _EVERY_N_MIN_RE.match(cleaned)
+    if m_min:
+        return f"Setiap {int(m_min.group(1))} menit"
+    m_hr = _EVERY_N_HOUR_RE.match(cleaned)
+    if m_hr:
+        return f"Setiap {int(m_hr.group(1))} jam"
+    m_list = _MINUTE_LIST_RE.match(cleaned)
+    if m_list:
+        mins = ", ".join(f":{int(part):02d}" for part in m_list.group(1).split(","))
+        return f"Tiap jam (menit {mins})"
+    return cleaned
+
+
+def _format_interval_seconds(seconds):
+    sec = max(1, int(seconds))
+    if sec % 3600 == 0:
+        return f"{sec // 3600} jam"
+    if sec % 60 == 0:
+        return f"{sec // 60} menit"
+    return f"{sec} detik"
+
+
+def _build_fallback_scheduler_info():
+    try:
+        ing_sec = max(1, int(os.getenv("INGESTION_INTERVAL_SECONDS", "10800")))
+    except ValueError:
+        ing_sec = 10800
+    try:
+        ana_sec = max(1, int(os.getenv("ANALYTICS_INTERVAL_SECONDS", "1800")))
+    except ValueError:
+        ana_sec = 1800
+    return {
+        "ingestion_seconds": ing_sec,
+        "analytics_seconds": ana_sec,
+        "ingestion_label": _format_interval_seconds(ing_sec),
+        "analytics_label": _format_interval_seconds(ana_sec),
+    }
 
 
 def _literal_eval_node(node):
@@ -109,48 +169,137 @@ def _extract_dag_metadata_from_file(path):
     return meta if meta.get("dag_id") else None
 
 
+def _find_dags_dir(module_path=None):
+    resolved = Path(module_path) if module_path is not None else Path(__file__).resolve()
+    for parent in resolved.parents:
+        candidate = parent / "airflow" / "dags"
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
 def _discover_dag_specs():
     specs = copy.deepcopy(DEFAULT_DAG_SPECS)
     by_id = {item["dag_id"]: item for item in specs}
 
-    dags_dir = Path(__file__).resolve().parents[3] / "airflow" / "dags"
-    if not dags_dir.is_dir():
-        return specs
+    dags_dir = _find_dags_dir()
+    if dags_dir is not None:
+        for py_file in sorted(dags_dir.glob("*.py")):
+            parsed = _extract_dag_metadata_from_file(py_file)
+            if not parsed:
+                continue
+            dag_id = parsed["dag_id"]
+            target = by_id.get(dag_id)
+            if target is None:
+                target = {
+                    "dag_id": dag_id,
+                    "task_id": parsed.get("task_id", "-"),
+                    "layer": "PIPELINE",
+                    "schedule": parsed.get("schedule", "-"),
+                    "schedule_label": _humanize_cron(parsed.get("schedule", "-")),
+                    "owner": parsed.get("owner", "-"),
+                    "retries": parsed.get("retries", 0),
+                    "retry_delay": "5 menit",
+                    "tags": parsed.get("tags", []),
+                    "description": parsed.get("description", ""),
+                    "upstream": "-",
+                    "downstream": "-",
+                }
+                specs.append(target)
+                by_id[dag_id] = target
+            else:
+                for field in ("task_id", "description", "schedule", "owner", "retries", "tags"):
+                    if field in parsed:
+                        target[field] = parsed[field]
 
-    for py_file in sorted(dags_dir.glob("*.py")):
-        parsed = _extract_dag_metadata_from_file(py_file)
-        if not parsed:
-            continue
-        dag_id = parsed["dag_id"]
-        target = by_id.get(dag_id)
-        if target is None:
-            target = {
-                "dag_id": dag_id,
-                "task_id": parsed.get("task_id", "-"),
-                "layer": "PIPELINE",
-                "schedule": parsed.get("schedule", "-"),
-                "schedule_label": _SCHEDULE_LABELS.get(
-                    parsed.get("schedule", ""), parsed.get("schedule", "-")
-                ),
-                "owner": parsed.get("owner", "-"),
-                "retries": parsed.get("retries", 0),
-                "retry_delay": "5 menit",
-                "tags": parsed.get("tags", []),
-                "description": parsed.get("description", ""),
-                "upstream": "-",
-                "downstream": "-",
-            }
-            specs.append(target)
-            by_id[dag_id] = target
-        else:
-            for field in ("task_id", "description", "schedule", "owner", "retries", "tags"):
-                if field in parsed:
-                    target[field] = parsed[field]
-            if "schedule" in parsed:
-                target["schedule_label"] = _SCHEDULE_LABELS.get(
-                    parsed["schedule"], parsed["schedule"]
-                )
+    for item in specs:
+        env_var = _DAG_ENV_SCHEDULE_MAP.get(item["dag_id"])
+        if env_var:
+            env_val = os.getenv(env_var, "").strip()
+            if env_val:
+                item["schedule"] = env_val
+        item["schedule_label"] = _humanize_cron(item.get("schedule", "-"))
+
     return specs
+
+
+def _probe_json_health(url, timeout=0.5):
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return {"reachable": False, "status": "offline", "payload": {}}
+    req = urllib.request.Request(cleaned, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            payload = json.loads(raw) if raw else {}
+            if not isinstance(payload, dict):
+                payload = {}
+            status_val = str(payload.get("status") or ("ok" if resp.status == 200 else "degraded")).lower()
+            return {"reachable": True, "status": status_val, "payload": payload}
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        return {"reachable": False, "status": "offline", "payload": {}}
+
+
+def _probe_services():
+    api_url = os.getenv("FASTAPI_HEALTH_URL", "http://127.0.0.1:8001/health")
+    airflow_url = os.getenv("AIRFLOW_HEALTH_URL", "http://127.0.0.1:8080/api/v2/monitor/health")
+
+    api_res = _probe_json_health(api_url, timeout=0.5)
+    if api_res["reachable"] and api_res["status"] == "ok":
+        api_health = {
+            "reachable": True,
+            "stage_status": "ok",
+            "metric": "API Online",
+            "detail": f"Database {api_res['payload'].get('database', 'connected')}",
+        }
+    elif api_res["reachable"]:
+        api_health = {
+            "reachable": True,
+            "stage_status": "warn",
+            "metric": "API Degraded",
+            "detail": f"Database {api_res['payload'].get('database', 'disconnected')}",
+        }
+    else:
+        api_health = {
+            "reachable": False,
+            "stage_status": "offline",
+            "metric": "API Offline",
+            "detail": "FastAPI belum merespons",
+        }
+
+    af_res = _probe_json_health(airflow_url, timeout=0.5)
+    af_payload = af_res["payload"]
+    meta_st = str((af_payload.get("metadatabase") or {}).get("status") or "").lower()
+    sched_st = str((af_payload.get("scheduler") or {}).get("status") or "").lower()
+    proc_st = str((af_payload.get("dag_processor") or {}).get("status") or "").lower()
+
+    if af_res["reachable"]:
+        is_healthy = (sched_st == "healthy" or sched_st == "") and (meta_st == "healthy" or meta_st == "")
+        airflow_health = {
+            "reachable": True,
+            "status": "healthy" if is_healthy else "degraded",
+            "badge": "success" if is_healthy else "running",
+            "label": "Airflow 3.4 Online · Scheduler Aktif" if is_healthy else "Airflow Degraded · Cek Scheduler",
+            "metadatabase": meta_st or "unknown",
+            "scheduler": sched_st or "unknown",
+            "dag_processor": proc_st or "unknown",
+        }
+    else:
+        airflow_health = {
+            "reachable": False,
+            "status": "offline",
+            "badge": "idle",
+            "label": "Airflow Offline · Fallback Scheduler",
+            "metadatabase": "offline",
+            "scheduler": "offline",
+            "dag_processor": "offline",
+        }
+
+    return {
+        "api": api_health,
+        "airflow": airflow_health,
+        "fallback_scheduler": _build_fallback_scheduler_info(),
+    }
 
 
 def _format_duration(seconds):
@@ -196,6 +345,64 @@ def _format_run_summary(doc):
     return "Eksekusi selesai"
 
 
+def _build_run_detail_items(doc):
+    items = []
+    status = doc.get("status", "running")
+    if status == "failed" and doc.get("error_message"):
+        items.append({"label": "Error Detail", "value": str(doc["error_message"]).strip()})
+
+    metrics = doc.get("metrics") or {}
+    if not isinstance(metrics, dict) or not metrics:
+        return items
+
+    if "total_discovered" in metrics or "total_saved" in metrics:
+        items.append({"label": "Artikel Terdeteksi", "value": str(metrics.get("total_discovered", 0))})
+        items.append({"label": "Artikel Tersimpan", "value": str(metrics.get("total_saved", 0))})
+        if "elapsed_seconds" in metrics:
+            items.append({"label": "Waktu Scraping", "value": f"{metrics['elapsed_seconds']} dtk"})
+        details = metrics.get("details")
+        if isinstance(details, dict):
+            for portal, pstat in sorted(details.items()):
+                if isinstance(pstat, dict):
+                    items.append(
+                        {
+                            "label": f"Portal {portal}",
+                            "value": f"{pstat.get('saved', 0)}/{pstat.get('discovered', 0)} tersimpan",
+                        }
+                    )
+        return items
+
+    if "pending_articles" in metrics or "assigned_articles" in metrics:
+        items.append({"label": "Artikel Antrean", "value": str(metrics.get("pending_articles", 0))})
+        items.append({"label": "Artikel Terklaster", "value": str(metrics.get("assigned_articles", 0))})
+        items.append({"label": "Singleton Unmatched", "value": str(metrics.get("unmatched_articles", 0))})
+        items.append(
+            {
+                "label": "Topik Baru / Update",
+                "value": f"{metrics.get('topics_created', 0)} baru · {metrics.get('topics_updated', 0)} update",
+            }
+        )
+        items.append({"label": "Topik Diarsipkan", "value": str(metrics.get("archived_topics", 0))})
+        items.append({"label": "Rebuild Vocabulary", "value": "Ya" if metrics.get("vocab_rebuilt") else "Tidak"})
+        items.append({"label": "Daily Stats Update", "value": str(metrics.get("daily_stats_updated", 0))})
+        items.append({"label": "Total Topik Aktif", "value": str(metrics.get("active_topics_total", 0))})
+        return items
+
+    for key, val in metrics.items():
+        if not isinstance(val, (dict, list)):
+            items.append({"label": str(key), "value": str(val)})
+    return items
+
+
+def _dag_schedule_hint(dags):
+    by_id = {d["dag_id"]: d for d in dags}
+    ing = by_id.get("news_ingestion_pipeline")
+    ana = by_id.get("news_analytics_pipeline")
+    if ing and ana:
+        return f"Ingestion ({ing['schedule']}) · Analytics ({ana['schedule']})"
+    return " · ".join(f"{d['dag_id']} ({d['schedule']})" for d in dags)
+
+
 def _build_pipeline_cards(dags, total_runs, total_success, unassigned, nlp_state):
     overall_rate = (
         f"{round((total_success / total_runs) * 100.0)}%"
@@ -231,7 +438,7 @@ def _build_pipeline_cards(dags, total_runs, total_success, unassigned, nlp_state
             "key": "dag_count",
             "label": "DAG Terdaftar",
             "value": len(dags),
-            "hint": "Ingestion (3 jam) & Analytics (30 mnt)",
+            "hint": _dag_schedule_hint(dags),
         },
         {
             "key": "success_rate",
@@ -254,7 +461,9 @@ def _build_pipeline_cards(dags, total_runs, total_success, unassigned, nlp_state
     ]
 
 
-def build_pipeline_error_context(dag_filter="", status_filter="", error=""):
+def build_pipeline_error_context(
+    dag_filter="", status_filter="", trigger_filter="", error=""
+):
     dags = _discover_dag_specs()
     for dag in dags:
         dag.update(
@@ -274,8 +483,9 @@ def build_pipeline_error_context(dag_filter="", status_filter="", error=""):
         "dag_options": [d["dag_id"] for d in dags],
         "dag_filter": dag_filter,
         "status_filter": status_filter,
+        "trigger_filter": trigger_filter,
         "cards": [
-            {"key": "dag_count", "label": "DAG Terdaftar", "value": len(dags), "hint": "Ingestion (3 jam) & Analytics (30 mnt)"},
+            {"key": "dag_count", "label": "DAG Terdaftar", "value": len(dags), "hint": _dag_schedule_hint(dags)},
             {"key": "success_rate", "label": "Keberhasilan Run", "value": None, "hint": "Database tidak terjangkau"},
             {"key": "unassigned_articles", "label": "Antrean Artikel", "value": None, "hint": "Database tidak terjangkau"},
             {"key": "vocab_saturation", "label": "Saturasi Vocab", "value": None, "hint": "Database tidak terjangkau"},
@@ -284,18 +494,37 @@ def build_pipeline_error_context(dag_filter="", status_filter="", error=""):
         "portals": [],
         "nlp_health": None,
         "runs": [],
+        "filtered_run_count": 0,
+        "total_runs": 0,
         "has_runs": False,
         "latest_run_at": None,
         "db_connected": False,
+        "airflow_health": {
+            "reachable": False,
+            "status": "offline",
+            "badge": "idle",
+            "label": "Airflow Offline · Fallback Scheduler",
+            "metadatabase": "offline",
+            "scheduler": "offline",
+            "dag_processor": "offline",
+        },
+        "fallback_scheduler": _build_fallback_scheduler_info(),
+        "api_health": {
+            "reachable": False,
+            "stage_status": "offline",
+            "metric": "API Offline",
+            "detail": "FastAPI belum diperiksa",
+        },
         "error": error,
     }
 
 
-def load_pipeline_overview(dag_filter="", status_filter="", limit=30):
+def load_pipeline_overview(dag_filter="", status_filter="", trigger_filter="", limit=30):
     client = _client()
     try:
         db = client[os.getenv("MONGO_DB_NAME", "news_monitoring_db")]
         dags = _discover_dag_specs()
+        services = _probe_services()
 
         total_articles = int(db.articles.count_documents({}))
         unassigned_articles = int(db.articles.count_documents({"topic_id": None}))
@@ -404,7 +633,6 @@ def load_pipeline_overview(dag_filter="", status_filter="", limit=30):
             "latest_stats_date": latest_stats_date,
         }
 
-        # Aggregate per-DAG run telemetry from `pipeline_runs`
         all_stats_rows = list(
             db.pipeline_runs.aggregate(
                 [
@@ -479,6 +707,8 @@ def load_pipeline_overview(dag_filter="", status_filter="", limit=30):
             run_query["dag_id"] = dag_filter
         if status_filter:
             run_query["status"] = status_filter
+        if trigger_filter:
+            run_query["trigger"] = trigger_filter
 
         raw_runs = list(
             db.pipeline_runs.find(run_query, {"_id": 0})
@@ -500,10 +730,12 @@ def load_pipeline_overview(dag_filter="", status_filter="", limit=30):
                     "finished_at": doc.get("finished_at"),
                     "duration_display": _format_duration(doc.get("duration_seconds")),
                     "output_summary": _format_run_summary(doc),
+                    "detail_items": _build_run_detail_items(doc),
                     "error_message": doc.get("error_message"),
                 }
             )
 
+        api_info = services["api"]
         stages = [
             {
                 "code": "BRONZE",
@@ -533,9 +765,9 @@ def load_pipeline_overview(dag_filter="", status_filter="", limit=30):
                 "code": "SERVING",
                 "title": "API & Monitor",
                 "subtitle": "FastAPI + Django UI",
-                "metric": f"{len(dags)} DAG terdaftar",
-                "detail": "Tersinkron ke MongoDB",
-                "status": "ok",
+                "metric": api_info["metric"],
+                "detail": api_info["detail"],
+                "status": api_info["stage_status"],
             },
         ]
 
@@ -548,14 +780,20 @@ def load_pipeline_overview(dag_filter="", status_filter="", limit=30):
             "dag_options": [d["dag_id"] for d in dags],
             "dag_filter": dag_filter,
             "status_filter": status_filter,
+            "trigger_filter": trigger_filter,
             "cards": cards,
             "stages": stages,
             "portals": portals,
             "nlp_health": nlp_health,
             "runs": runs,
+            "filtered_run_count": len(runs),
+            "total_runs": total_runs,
             "has_runs": total_runs > 0,
             "latest_run_at": latest_run_at,
             "db_connected": True,
+            "airflow_health": services["airflow"],
+            "fallback_scheduler": services["fallback_scheduler"],
+            "api_health": api_info,
         }
     finally:
         client.close()

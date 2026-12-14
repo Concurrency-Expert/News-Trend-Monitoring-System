@@ -13,7 +13,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/airflow/dags
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "${AIRFLOW_DAGS_PAUSED_AT_CREATION:-false}"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_POSTGRES_USER:-airflow}:${AIRFLOW_POSTGRES_PASSWORD:-airflow}@airflow-postgres/${AIRFLOW_POSTGRES_DB:-airflow}
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-local-airflow-jwt-secret-change-me}
@@ -22,7 +22,7 @@ x-airflow-common: &airflow-common
     MONGO_URI: mongodb://mongodb:27017
     MONGO_DB_NAME: ${MONGO_DB_NAME:-news_monitoring_db}
     AIRFLOW_INGESTION_SCHEDULE: ${AIRFLOW_INGESTION_SCHEDULE:-0 */3 * * *}
-    AIRFLOW_ANALYTICS_SCHEDULE: ${AIRFLOW_ANALYTICS_SCHEDULE:-*/30 * * * *}
+    AIRFLOW_ANALYTICS_SCHEDULE: ${AIRFLOW_ANALYTICS_SCHEDULE:-10,40 * * * *}
   volumes:
     - ./airflow/dags:/opt/airflow/airflow/dags:ro
     - airflow_logs:/opt/airflow/logs
@@ -145,6 +145,31 @@ services:
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-dashboard-development-only}
+      AIRFLOW_INGESTION_SCHEDULE: ${AIRFLOW_INGESTION_SCHEDULE:-0 */3 * * *}
+      AIRFLOW_ANALYTICS_SCHEDULE: ${AIRFLOW_ANALYTICS_SCHEDULE:-10,40 * * * *}
+      INGESTION_INTERVAL_SECONDS: ${INGESTION_INTERVAL_SECONDS:-10800}
+      ANALYTICS_INTERVAL_SECONDS: ${ANALYTICS_INTERVAL_SECONDS:-1800}
+      FASTAPI_HEALTH_URL: http://api:8000/health
+      AIRFLOW_HEALTH_URL: http://airflow-apiserver:8080/api/v2/monitor/health
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    logging: *default-logging
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app
+    container_name: news_scheduler
+    profiles: ["fallback"]
+    restart: unless-stopped
+    command: python -m src.scheduler
+    environment:
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-news_monitoring_db}
+      INGESTION_INTERVAL_SECONDS: ${INGESTION_INTERVAL_SECONDS:-10800}
+      ANALYTICS_INTERVAL_SECONDS: ${ANALYTICS_INTERVAL_SECONDS:-1800}
     depends_on:
       mongodb:
         condition: service_healthy

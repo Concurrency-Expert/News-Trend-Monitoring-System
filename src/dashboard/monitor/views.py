@@ -48,17 +48,30 @@ def topic_detail(request, topic_id):
     return render(request, "monitor/topic.html", data)
 
 
+_ALLOWED_PIPELINE_STATUSES = {"", "success", "failed", "running"}
+_ALLOWED_PIPELINE_TRIGGERS = {"", "airflow", "scheduler", "manual"}
+
+
 @vary_on_headers("X-Requested-With")
 def pipeline_monitor(request):
     dag_filter = request.GET.get("dag", "").strip()[:100]
-    status_filter = request.GET.get("status", "").strip()[:32]
+    raw_status = request.GET.get("status", "").strip().lower()[:32]
+    raw_trigger = request.GET.get("trigger", "").strip().lower()[:32]
+    status_filter = raw_status if raw_status in _ALLOWED_PIPELINE_STATUSES else ""
+    trigger_filter = raw_trigger if raw_trigger in _ALLOWED_PIPELINE_TRIGGERS else ""
+
     try:
-        data = load_pipeline_overview(dag_filter=dag_filter, status_filter=status_filter)
+        data = load_pipeline_overview(
+            dag_filter=dag_filter,
+            status_filter=status_filter,
+            trigger_filter=trigger_filter,
+        )
         data["error"] = ""
     except PyMongoError:
         data = build_pipeline_error_context(
             dag_filter=dag_filter,
             status_filter=status_filter,
+            trigger_filter=trigger_filter,
             error="MongoDB belum dapat dihubungi. Periksa layanan dan coba muat ulang halaman.",
         )
     fragment = request.headers.get("X-Requested-With") == "XMLHttpRequest"

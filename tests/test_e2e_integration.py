@@ -521,3 +521,76 @@ def test_analytics_dag_callable_passes_logical_date(monkeypatch) -> None:
     out = run_news_analytics(logical_date=ts)
     assert out == {"ok": True}
     assert captured["batch_time"] == ts
+
+
+def test_daily_stats_no_cross_midnight_double_counting() -> None:
+    db = _InMemoryDatabase()
+    analytics_repo = NewsRepository(db=db, ensure_idx=True)
+    serving_repo = NewsDatabaseRepository(db=db)
+    calc = TrendCalculator()
+
+    topic_id = "topik_20261213_001"
+    day1 = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+    pub_time = datetime(2026, 12, 13, 9, 0, tzinfo=timezone.utc)
+    topics = [
+        {
+            "topic_id": topic_id,
+            "label": "Bandung TNI",
+            "keywords": ["bandung", "tni"],
+            "centroid_vector": [1.0],
+            "status": "active",
+            "article_count": 8,
+            "first_seen_at": pub_time,
+            "last_updated_at": pub_time,
+        }
+    ]
+    db["topics"].insert_one(topics[0])
+    articles = [
+        ArticleDocument(
+            url_hash=f"bm_{i}",
+            title=f"Berita Bandung TNI {i}",
+            clean_text="Isi berita bandung tni.",
+            url=f"https://kompas.com/bm_{i}",
+            source="kompas",
+            published_at=pub_time,
+            topic_id=topic_id,
+        ).model_dump()
+        for i in range(8)
+    ]
+
+    # Day 1 (2026-12-13): 8 articles published -> v_24h=8, daily_volume=8
+    d1_stats = calc.compute_daily_stats(topics, articles, prior_stats=[], now_utc=day1)
+    assert len(d1_stats) == 1
+    assert d1_stats[0]["v_24h"] == 8
+    assert d1_stats[0]["daily_volume"] == 8
+    analytics_repo.upsert_daily_stats(d1_stats)
+
+    # Day 2 (2026-12-14 05:16 UTC, 0 new articles): still inside 24h rolling window,
+    # so v_24h=8, but UTC calendar-day daily_volume=0 (no double-counting in 7d).
+    day2 = datetime(2026, 12, 14, 5, 16, tzinfo=timezone.utc)
+    d2_stats = calc.compute_daily_stats(
+        topics, articles, prior_stats=d1_stats, now_utc=day2
+    )
+    assert len(d2_stats) == 1
+    assert d2_stats[0]["v_24h"] == 8
+    assert d2_stats[0]["daily_volume"] == 0
+    analytics_repo.upsert_daily_stats(d2_stats)
+
+    trends_7d = serving_repo.daily_stats.get_trends(window="7d", limit=10)
+    assert len(trends_7d) == 1
+    assert trends_7d[0]["window_volume"] == 8
+    trends_24h = serving_repo.daily_stats.get_trends(window="24h", limit=10)
+    assert len(trends_24h) == 1
+    assert trends_24h[0]["window_volume"] == 8
+
+    # Day 3 (2026-12-15 10:00 UTC): prior daily_volume [8, 0] -> baseline_7d = 4.0
+    day3 = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+    prior_for_d3 = analytics_repo.get_daily_stats_for_topics(
+        [topic_id], since_date="2026-12-01", before_date="2026-12-15"
+    )
+    d3_stats = calc.compute_daily_stats(
+        topics, articles, prior_stats=prior_for_d3, now_utc=day3
+    )
+    assert len(d3_stats) == 1
+    assert d3_stats[0]["daily_volume"] == 0
+    assert d3_stats[0]["baseline_7d"] == 4.0

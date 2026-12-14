@@ -844,3 +844,12 @@ def test_max_df_ratio_suppresses_ultra_common_corpus_terms():
     for topic in res.new_topics:
         assert topic["centroid_vector"][umum_idx] == 0.0
         assert "umum" not in topic["keywords"]
+
+
+def test_english_function_stopwords_filtered_from_mixed_headlines():
+    prep = IndonesianTextPreprocessor(use_stemming=False)
+    tokens = prep.preprocess("Best of the Best AJP Distribusi BBM").split()
+    assert "of" not in tokens
+    assert "the" not in tokens
+    for expected in ("best", "ajp", "distribusi", "bbm"):
+        assert expected in tokens
