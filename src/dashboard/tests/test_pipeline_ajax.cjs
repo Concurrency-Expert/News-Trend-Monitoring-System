@@ -100,5 +100,13 @@ vm.runInNewContext(source, {
   await new Promise(setImmediate);
   assert.equal(headerDate.textContent, '14 Dec 2026 05:10 UTC');
   assert.equal(visited.length, 2);
-  console.log('Pipeline AJAX filter, refresh, reset, and browser history: OK');
+
+  listeners.click({
+    target: { closest: sel => (sel === 'a.stage-chip' ? { href: 'http://localhost:8000/pipeline/?article_stage=clustered' } : null) },
+    preventDefault() {},
+  });
+  await new Promise(setImmediate);
+  assert.match(requests[4].url, /article_stage=clustered/);
+  assert.equal(visited.length, 3);
+  console.log('Pipeline AJAX filter, stage chip, refresh, reset, and browser history: OK');
 })().catch(error => { console.error(error); process.exitCode = 1; });

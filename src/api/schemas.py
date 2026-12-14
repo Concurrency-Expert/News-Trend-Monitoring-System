@@ -207,3 +207,53 @@ class HealthResponse(BaseModel):
 
     status: Literal["ok", "degraded"]
     database: Literal["connected", "disconnected"]
+
+
+class PipelineLiveCounts(BaseModel):
+    """Medallion layer counters for live pipeline monitoring."""
+
+    total_articles: int = Field(default=0, ge=0)
+    clustered_articles: int = Field(default=0, ge=0)
+    unassigned_articles: int = Field(default=0, ge=0)
+    active_topics: int = Field(default=0, ge=0)
+    archived_topics: int = Field(default=0, ge=0)
+    trending_topics: int = Field(default=0, ge=0)
+
+
+class PipelineRunBrief(BaseModel):
+    """Compact DAG execution telemetry item returned in live pipeline snapshots."""
+
+    run_id: str
+    dag_id: str
+    status: PipelineRunStatus
+    trigger: str
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
+
+
+class PipelineArticleTraceItem(BaseModel):
+    """Per-article journey snapshot from Bronze ingestion through NLP clustering."""
+
+    url_hash: str
+    title: str
+    source: str
+    url: str
+    published_at: datetime
+    stage: Literal["clustered", "queued", "singleton"]
+    topic_id: Optional[str] = None
+    topic_label: Optional[str] = None
+    keywords: list[str] = Field(default_factory=list)
+    trend_score: float = 0.0
+    is_trending: bool = False
+
+
+class PipelineLiveResponse(BaseModel):
+    """Response payload for `GET /api/pipeline/live`."""
+
+    counts: PipelineLiveCounts
+    recent_runs: list[PipelineRunBrief] = Field(default_factory=list)
+    article_traces: list[PipelineArticleTraceItem] = Field(default_factory=list)
+    generated_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )

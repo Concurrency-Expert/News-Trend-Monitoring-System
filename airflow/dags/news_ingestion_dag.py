@@ -23,7 +23,7 @@ except ImportError:  # Allow local importing/testing outside an Airflow runtime.
 logger = logging.getLogger(__name__)
 
 INGESTION_SCHEDULE = (
-    os.getenv("AIRFLOW_INGESTION_SCHEDULE", "0 */3 * * *").strip() or "0 */3 * * *"
+    os.getenv("AIRFLOW_INGESTION_SCHEDULE", "0 * * * *").strip() or "0 * * * *"
 )
 
 

@@ -1,10 +1,12 @@
 """Read-only Airflow DAG & Medallion pipeline telemetry queries for Django monitor."""
 import ast
 import copy
+from datetime import datetime, timezone
 import json
 import os
 import re
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 from pathlib import Path
 
@@ -15,8 +17,8 @@ DEFAULT_DAG_SPECS = [
         "dag_id": "news_ingestion_pipeline",
         "task_id": "run_dual_channel_ingestion",
         "layer": "BRONZE",
-        "schedule": "0 */3 * * *",
-        "schedule_label": "Setiap 3 jam",
+        "schedule": "0 * * * *",
+        "schedule_label": "Setiap 1 jam (:00)",
         "owner": "Evan Haryo Widodo",
         "retries": 2,
         "retry_delay": "5 menit",
@@ -29,8 +31,8 @@ DEFAULT_DAG_SPECS = [
         "dag_id": "news_analytics_pipeline",
         "task_id": "cluster_and_score_topics",
         "layer": "SILVER & GOLD",
-        "schedule": "*/30 * * * *",
-        "schedule_label": "Setiap 30 menit",
+        "schedule": "10 * * * *",
+        "schedule_label": "Setiap 1 jam (:10)",
         "owner": "nlp-team",
         "retries": 1,
         "retry_delay": "5 menit",
@@ -42,6 +44,8 @@ DEFAULT_DAG_SPECS = [
 ]
 
 _EXACT_CRON_LABELS = {
+    "0 * * * *": "Setiap 1 jam (:00)",
+    "10 * * * *": "Setiap 1 jam (:10)",
     "0 */3 * * *": "Setiap 3 jam",
     "*/30 * * * *": "Setiap 30 menit",
     "0,30 * * * *": "Setiap 30 menit (:00 & :30)",
@@ -51,6 +55,7 @@ _EXACT_CRON_LABELS = {
 
 _EVERY_N_MIN_RE = re.compile(r"^\*/(\d+)\s+\*\s+\*\s+\*\s+\*$")
 _EVERY_N_HOUR_RE = re.compile(r"^0\s+\*/(\d+)\s+\*\s+\*\s+\*$")
+_SINGLE_MINUTE_HOUR_RE = re.compile(r"^(\d+)\s+\*\s+\*\s+\*\s+\*$")
 _MINUTE_LIST_RE = re.compile(r"^(\d+(?:,\d+)+)\s+\*\s+\*\s+\*\s+\*$")
 
 _STATUS_LABELS = {
@@ -89,6 +94,9 @@ def _humanize_cron(expr):
     m_hr = _EVERY_N_HOUR_RE.match(cleaned)
     if m_hr:
         return f"Setiap {int(m_hr.group(1))} jam"
+    m_single = _SINGLE_MINUTE_HOUR_RE.match(cleaned)
+    if m_single:
+        return f"Setiap 1 jam (:{int(m_single.group(1)):02d})"
     m_list = _MINUTE_LIST_RE.match(cleaned)
     if m_list:
         mins = ", ".join(f":{int(part):02d}" for part in m_list.group(1).split(","))
@@ -98,28 +106,45 @@ def _humanize_cron(expr):
 
 def _format_interval_seconds(seconds):
     sec = max(1, int(seconds))
-    if sec % 3600 == 0:
-        return f"{sec // 3600} jam"
-    if sec % 60 == 0:
-        return f"{sec // 60} menit"
-    return f"{sec} detik"
+    hours, rem_sec = divmod(sec, 3600)
+    mins, secs = divmod(rem_sec, 60)
+    if hours > 0:
+        if mins == 0 and secs == 0:
+            return f"{hours} jam"
+        if secs == 0:
+            return f"{hours} jam {mins} menit"
+        return f"{hours} jam {mins} menit {secs} detik"
+    if mins > 0:
+        return f"{mins} menit" if secs == 0 else f"{mins} menit {secs} detik"
+    return f"{secs} detik"
 
 
 def _build_fallback_scheduler_info():
     try:
-        ing_sec = max(1, int(os.getenv("INGESTION_INTERVAL_SECONDS", "10800")))
+        ing_sec = max(1, int(os.getenv("INGESTION_INTERVAL_SECONDS", "3600")))
     except ValueError:
-        ing_sec = 10800
+        ing_sec = 3600
     try:
-        ana_sec = max(1, int(os.getenv("ANALYTICS_INTERVAL_SECONDS", "1800")))
+        ana_sec = max(1, int(os.getenv("ANALYTICS_INTERVAL_SECONDS", "4200")))
     except ValueError:
-        ana_sec = 1800
+        ana_sec = 4200
     return {
         "ingestion_seconds": ing_sec,
         "analytics_seconds": ana_sec,
         "ingestion_label": _format_interval_seconds(ing_sec),
         "analytics_label": _format_interval_seconds(ana_sec),
     }
+
+
+def _safe_url(value):
+    if not isinstance(value, str):
+        return ""
+    raw = value.strip()
+    try:
+        scheme = urlsplit(raw).scheme.lower()
+    except ValueError:
+        return ""
+    return raw if scheme in ("http", "https") else ""
 
 
 def _literal_eval_node(node):
@@ -461,8 +486,270 @@ def _build_pipeline_cards(dags, total_runs, total_success, unassigned, nlp_state
     ]
 
 
+def _build_article_traces_and_clusters(
+    db,
+    nlp_state,
+    article_stage_filter="",
+    article_limit=24,
+    analytics_running=False,
+):
+    """Build per-article DAG lifecycle traces and live topic-clustering previews."""
+    recent_articles = list(
+        db.articles.find(
+            {},
+            {
+                "_id": 0,
+                "url_hash": 1,
+                "title": 1,
+                "url": 1,
+                "source": 1,
+                "published_at": 1,
+                "created_at": 1,
+                "topic_id": 1,
+            },
+        )
+        .sort([("created_at", DESCENDING), ("published_at", DESCENDING)])
+        .limit(60)
+    )
+
+    top_active_topics = list(
+        db.topics.find(
+            {"status": "active"},
+            {
+                "_id": 0,
+                "topic_id": 1,
+                "label": 1,
+                "keywords": 1,
+                "status": 1,
+                "article_count": 1,
+                "trend_score": 1,
+                "velocity": 1,
+                "portal_count": 1,
+                "portals": 1,
+                "last_updated_at": 1,
+            },
+        )
+        .sort([("trend_score", DESCENDING), ("article_count", DESCENDING), ("last_updated_at", DESCENDING)])
+        .limit(6)
+    )
+
+    topic_map = {t["topic_id"]: t for t in top_active_topics if t.get("topic_id")}
+    missing_topic_ids = sorted(
+        {
+            art["topic_id"]
+            for art in recent_articles
+            if art.get("topic_id") and art["topic_id"] not in topic_map
+        }
+    )
+    if missing_topic_ids:
+        for t in db.topics.find(
+            {"topic_id": {"$in": missing_topic_ids}},
+            {
+                "_id": 0,
+                "topic_id": 1,
+                "label": 1,
+                "keywords": 1,
+                "status": 1,
+                "article_count": 1,
+                "trend_score": 1,
+                "velocity": 1,
+                "portal_count": 1,
+                "portals": 1,
+                "last_updated_at": 1,
+            },
+        ):
+            if t.get("topic_id"):
+                topic_map[t["topic_id"]] = t
+
+    all_topic_ids = list(topic_map.keys())
+    stats_map = {}
+    if all_topic_ids:
+        stat_rows = list(
+            db.topic_daily_stats.aggregate(
+                [
+                    {"$match": {"topic_id": {"$in": all_topic_ids}}},
+                    {"$sort": {"date": -1}},
+                    {
+                        "$group": {
+                            "_id": "$topic_id",
+                            "date": {"$first": "$date"},
+                            "v_24h": {"$first": "$v_24h"},
+                            "daily_volume": {"$first": "$daily_volume"},
+                            "growth_rate": {"$first": "$growth_rate"},
+                            "is_trending": {"$first": "$is_trending"},
+                        }
+                    },
+                ]
+            )
+        )
+        for row in stat_rows:
+            if row.get("_id"):
+                stats_map[row["_id"]] = row
+
+    seen_keys = set((nlp_state or {}).get("seen_doc_keys") or [])
+    stream_counts = {"total": len(recent_articles), "clustered": 0, "queued": 0, "singleton": 0, "trending": 0}
+    all_traces = []
+    recent_samples_by_topic = {}
+
+    for art in recent_articles:
+        url_hash = str(art.get("url_hash") or "")
+        topic_id = art.get("topic_id")
+        source = str(art.get("source") or "-")
+        title = str(art.get("title") or "Artikel tanpa judul")
+        safe_link = _safe_url(art.get("url"))
+        entered_at = art.get("created_at") or art.get("published_at")
+        published_at = art.get("published_at") or entered_at
+
+        if topic_id:
+            topic = topic_map.get(topic_id) or {}
+            stat = stats_map.get(topic_id) or {}
+            topic_label = topic.get("label") or topic_id
+            topic_keywords = list(topic.get("keywords") or [])[:5]
+            trend_score = float(topic.get("trend_score") or 0.0)
+            is_trending = bool(stat.get("is_trending"))
+            topic_date = stat.get("date")
+            stage_key = "clustered"
+            stream_counts["clustered"] += 1
+            if is_trending:
+                stream_counts["trending"] += 1
+
+            stage_label = "Trending Dashboard" if is_trending else "Terklaster ke Topik"
+            stage_badge = "success"
+            gold_detail = "Trending aktif" if is_trending else f"Skor {trend_score:.2f}"
+            steps = [
+                {"code": "01", "name": "Bronze Ingest", "state": "done", "detail": source},
+                {
+                    "code": "02",
+                    "name": "NLP TF-IDF",
+                    "state": "done",
+                    "detail": "Terindeks CSR" if (url_hash and url_hash in seen_keys) else "Vektor diproses",
+                },
+                {"code": "03", "name": "Klaster Topik", "state": "done", "detail": topic_label},
+                {"code": "04", "name": "Gold & UI", "state": "done", "detail": gold_detail},
+            ]
+            recent_samples_by_topic.setdefault(topic_id, [])
+            if len(recent_samples_by_topic[topic_id]) < 3:
+                recent_samples_by_topic[topic_id].append(
+                    {"title": title, "source": source, "url": safe_link, "published_at": published_at}
+                )
+        elif url_hash and url_hash in seen_keys:
+            topic_label = None
+            topic_keywords = []
+            trend_score = 0.0
+            is_trending = False
+            topic_date = None
+            stage_key = "singleton"
+            stream_counts["singleton"] += 1
+            stage_label = "Singleton (Tunggu Serupa)"
+            stage_badge = "idle"
+            steps = [
+                {"code": "01", "name": "Bronze Ingest", "state": "done", "detail": source},
+                {"code": "02", "name": "NLP TF-IDF", "state": "done", "detail": "Vektor tersimpan"},
+                {"code": "03", "name": "Klaster Topik", "state": "waiting", "detail": "Belum ≥2 artikel mirip"},
+                {"code": "04", "name": "Gold & UI", "state": "pending", "detail": "Menunggu klaster"},
+            ]
+        else:
+            topic_label = None
+            topic_keywords = []
+            trend_score = 0.0
+            is_trending = False
+            topic_date = None
+            stage_key = "queued"
+            stream_counts["queued"] += 1
+            stage_label = "Diproses NLP DAG" if analytics_running else "Antrean NLP DAG"
+            stage_badge = "running"
+            steps = [
+                {"code": "01", "name": "Bronze Ingest", "state": "done", "detail": source},
+                {
+                    "code": "02",
+                    "name": "NLP TF-IDF",
+                    "state": "active",
+                    "detail": "Sedang diproses DAG" if analytics_running else "Menunggu batch DAG",
+                },
+                {"code": "03", "name": "Klaster Topik", "state": "pending", "detail": "Menunggu TF-IDF"},
+                {"code": "04", "name": "Gold & UI", "state": "pending", "detail": "Menunggu klaster"},
+            ]
+
+        if not article_stage_filter or stage_key == article_stage_filter:
+            all_traces.append(
+                {
+                    "url_hash": url_hash,
+                    "title": title,
+                    "url": safe_link,
+                    "source": source,
+                    "entered_at": entered_at,
+                    "published_at": published_at,
+                    "stage_key": stage_key,
+                    "stage_label": stage_label,
+                    "stage_badge": stage_badge,
+                    "topic_id": topic_id,
+                    "topic_label": topic_label,
+                    "topic_keywords": topic_keywords,
+                    "topic_date": topic_date,
+                    "trend_score": round(trend_score, 2),
+                    "is_trending": is_trending,
+                    "steps": steps,
+                }
+            )
+
+    preview_need_ids = [
+        t["topic_id"]
+        for t in top_active_topics
+        if t.get("topic_id") and len(recent_samples_by_topic.get(t["topic_id"], [])) < 3
+    ]
+    if preview_need_ids:
+        for art in (
+            db.articles.find(
+                {"topic_id": {"$in": preview_need_ids}},
+                {"_id": 0, "topic_id": 1, "title": 1, "source": 1, "url": 1, "published_at": 1},
+            )
+            .sort([("published_at", DESCENDING)])
+            .limit(24)
+        ):
+            tid = art.get("topic_id")
+            if not tid:
+                continue
+            bucket = recent_samples_by_topic.setdefault(tid, [])
+            if len(bucket) >= 3:
+                continue
+            title = str(art.get("title") or "")
+            if any(item["title"] == title for item in bucket):
+                continue
+            bucket.append(
+                {
+                    "title": title,
+                    "source": str(art.get("source") or "-"),
+                    "url": _safe_url(art.get("url")),
+                    "published_at": art.get("published_at"),
+                }
+            )
+
+    cluster_preview = []
+    for topic in top_active_topics:
+        tid = topic.get("topic_id")
+        if not tid:
+            continue
+        stat = stats_map.get(tid) or {}
+        cluster_preview.append(
+            {
+                "topic_id": tid,
+                "label": topic.get("label") or tid,
+                "keywords": list(topic.get("keywords") or [])[:5],
+                "article_count": int(topic.get("article_count") or 0),
+                "portal_count": int(topic.get("portal_count") or len(topic.get("portals") or [])),
+                "portals": list(topic.get("portals") or []),
+                "trend_score": round(float(topic.get("trend_score") or 0.0), 2),
+                "is_trending": bool(stat.get("is_trending")),
+                "date": stat.get("date"),
+                "samples": recent_samples_by_topic.get(tid, []),
+            }
+        )
+
+    return all_traces[: max(1, int(article_limit))], stream_counts, cluster_preview
+
+
 def build_pipeline_error_context(
-    dag_filter="", status_filter="", trigger_filter="", error=""
+    dag_filter="", status_filter="", trigger_filter="", article_stage_filter="", error=""
 ):
     dags = _discover_dag_specs()
     for dag in dags:
@@ -484,6 +771,7 @@ def build_pipeline_error_context(
         "dag_filter": dag_filter,
         "status_filter": status_filter,
         "trigger_filter": trigger_filter,
+        "article_stage_filter": article_stage_filter,
         "cards": [
             {"key": "dag_count", "label": "DAG Terdaftar", "value": len(dags), "hint": _dag_schedule_hint(dags)},
             {"key": "success_rate", "label": "Keberhasilan Run", "value": None, "hint": "Database tidak terjangkau"},
@@ -493,11 +781,16 @@ def build_pipeline_error_context(
         "stages": [],
         "portals": [],
         "nlp_health": None,
+        "article_traces": [],
+        "stream_counts": {"total": 0, "clustered": 0, "queued": 0, "singleton": 0, "trending": 0},
+        "cluster_preview": [],
         "runs": [],
         "filtered_run_count": 0,
         "total_runs": 0,
         "has_runs": False,
+        "has_running_dag": False,
         "latest_run_at": None,
+        "server_time_utc": datetime.now(timezone.utc),
         "db_connected": False,
         "airflow_health": {
             "reachable": False,
@@ -519,7 +812,14 @@ def build_pipeline_error_context(
     }
 
 
-def load_pipeline_overview(dag_filter="", status_filter="", trigger_filter="", limit=30):
+def load_pipeline_overview(
+    dag_filter="",
+    status_filter="",
+    trigger_filter="",
+    article_stage_filter="",
+    article_limit=24,
+    limit=30,
+):
     client = _client()
     try:
         db = client[os.getenv("MONGO_DB_NAME", "news_monitoring_db")]
@@ -735,6 +1035,21 @@ def load_pipeline_overview(dag_filter="", status_filter="", trigger_filter="", l
                 }
             )
 
+        has_running_dag = any(d.get("last_status") == "running" for d in dags) or any(
+            r.get("status") == "running" for r in runs
+        )
+        analytics_running = any(
+            d.get("dag_id") == "news_analytics_pipeline" and d.get("last_status") == "running"
+            for d in dags
+        )
+        article_traces, stream_counts, cluster_preview = _build_article_traces_and_clusters(
+            db,
+            nlp_state,
+            article_stage_filter=article_stage_filter,
+            article_limit=article_limit,
+            analytics_running=analytics_running,
+        )
+
         api_info = services["api"]
         stages = [
             {
@@ -781,15 +1096,21 @@ def load_pipeline_overview(dag_filter="", status_filter="", trigger_filter="", l
             "dag_filter": dag_filter,
             "status_filter": status_filter,
             "trigger_filter": trigger_filter,
+            "article_stage_filter": article_stage_filter,
             "cards": cards,
             "stages": stages,
             "portals": portals,
             "nlp_health": nlp_health,
+            "article_traces": article_traces,
+            "stream_counts": stream_counts,
+            "cluster_preview": cluster_preview,
             "runs": runs,
             "filtered_run_count": len(runs),
             "total_runs": total_runs,
             "has_runs": total_runs > 0,
+            "has_running_dag": has_running_dag,
             "latest_run_at": latest_run_at,
+            "server_time_utc": datetime.now(timezone.utc),
             "db_connected": True,
             "airflow_health": services["airflow"],
             "fallback_scheduler": services["fallback_scheduler"],

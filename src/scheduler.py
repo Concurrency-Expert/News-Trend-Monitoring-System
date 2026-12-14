@@ -46,8 +46,8 @@ def run_cycle(
 
 
 def run_scheduler(
-    ingestion_interval_seconds: int = 10_800,
-    analytics_interval_seconds: int = 1_800,
+    ingestion_interval_seconds: int = 3_600,
+    analytics_interval_seconds: int = 4_200,
     stop_event: Optional[threading.Event] = None,
     max_cycles: Optional[int] = None,
     ingestion_factory: Callable[[], NewsIngestionPipeline] = NewsIngestionPipeline,
@@ -99,8 +99,8 @@ def main() -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-    ingestion_interval = int(os.getenv("INGESTION_INTERVAL_SECONDS", "10800"))
-    analytics_interval = int(os.getenv("ANALYTICS_INTERVAL_SECONDS", "1800"))
+    ingestion_interval = int(os.getenv("INGESTION_INTERVAL_SECONDS", "3600"))
+    analytics_interval = int(os.getenv("ANALYTICS_INTERVAL_SECONDS", "4200"))
 
     stop_event = threading.Event()
 

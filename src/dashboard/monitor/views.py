@@ -59,6 +59,7 @@ def topic_detail(request, topic_id):
 
 _ALLOWED_PIPELINE_STATUSES = {"", "success", "failed", "running"}
 _ALLOWED_PIPELINE_TRIGGERS = {"", "airflow", "scheduler", "manual"}
+_ALLOWED_ARTICLE_STAGES = {"", "clustered", "queued", "singleton"}
 
 
 @vary_on_headers("X-Requested-With")
@@ -66,23 +67,28 @@ def pipeline_monitor(request):
     dag_filter = request.GET.get("dag", "").strip()[:100]
     raw_status = request.GET.get("status", "").strip().lower()[:32]
     raw_trigger = request.GET.get("trigger", "").strip().lower()[:32]
+    raw_stage = request.GET.get("article_stage", "").strip().lower()[:32]
     status_filter = raw_status if raw_status in _ALLOWED_PIPELINE_STATUSES else ""
     trigger_filter = raw_trigger if raw_trigger in _ALLOWED_PIPELINE_TRIGGERS else ""
+    article_stage_filter = raw_stage if raw_stage in _ALLOWED_ARTICLE_STAGES else ""
+
+    load_kwargs = {
+        "dag_filter": dag_filter,
+        "status_filter": status_filter,
+        "trigger_filter": trigger_filter,
+    }
+    if article_stage_filter:
+        load_kwargs["article_stage_filter"] = article_stage_filter
 
     try:
-        data = load_pipeline_overview(
-            dag_filter=dag_filter,
-            status_filter=status_filter,
-            trigger_filter=trigger_filter,
-        )
+        data = load_pipeline_overview(**load_kwargs)
         data["error"] = ""
     except PyMongoError:
         data = build_pipeline_error_context(
-            dag_filter=dag_filter,
-            status_filter=status_filter,
-            trigger_filter=trigger_filter,
+            **load_kwargs,
             error="MongoDB belum dapat dihubungi. Periksa layanan dan coba muat ulang halaman.",
         )
+    data.setdefault("article_stage_filter", article_stage_filter)
     fragment = request.headers.get("X-Requested-With") == "XMLHttpRequest"
     data["base_template"] = (
         "monitor/pipeline_fragment.html" if fragment else "monitor/base.html"

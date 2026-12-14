@@ -10,7 +10,20 @@
     <span class="eyebrow-pill"><span class="eyebrow-dot"></span>ORKESTRASI AIRFLOW</span>
     <h1 id="page-title">Airflow &amp; DAG<br>Pipeline <em>Monitor.</em></h1>
     <p class="hero-description">Pantau jadwal DAG, status eksekusi batch, aliran data Medallion (Bronze, Silver, Gold), serta kesehatan vocabulary TF-IDF dalam satu tampilan.</p>
-    <div class="hero-status"><span class="status-dot" aria-hidden="true"></span>{% if error %}Koneksi MongoDB terganggu{% elif has_runs %}Telemetri tersedia ({{ dags|length }} DAG) · {{ airflow_health.label }}{% else %}DAG terdaftar · {{ airflow_health.label }}{% endif %}</div>
+    <div class="hero-status"><span class="status-dot{% if has_running_dag %} is-pulsing{% endif %}" aria-hidden="true"></span>{% if error %}Koneksi data &amp; MongoDB terganggu{% elif has_runs %}Telemetri realtime aktif ({{ dags|length }} DAG) · {{ airflow_health.label }}{% else %}DAG terdaftar · {{ airflow_health.label }}{% endif %}</div>
+    <div class="live-bar" data-live-controls aria-label="Kontrol pembaruan realtime pipeline">
+      <span class="live-pill"><span class="live-dot" aria-hidden="true"></span><span data-live-state-label>LIVE AUTO-SYNC</span></span>
+      <button class="live-toggle" type="button" data-live-toggle data-live-auto="true" aria-pressed="true">Jeda Live</button>
+      <label class="live-interval-label">Interval
+        <select class="live-interval" data-live-interval aria-label="Interval auto-refresh pipeline">
+          <option value="5000" selected>5 dtk</option>
+          <option value="10000">10 dtk</option>
+          <option value="30000">30 dtk</option>
+          <option value="0">Off</option>
+        </select>
+      </label>
+      <span class="live-synced" data-live-synced>Sinkronisasi: {% if server_time_utc %}{{ server_time_utc|date:'H:i:s' }} UTC{% else %}baru saja{% endif %}</span>
+    </div>
   </div>
   <div class="hero-visual" aria-label="Topologi alur Airflow DAG">
     <div class="visual-header"><span>ORCHESTRATOR / 01</span><span aria-hidden="true">↗</span></div>
@@ -60,6 +73,7 @@
         <option value="manual" {% if trigger_filter == 'manual' %}selected{% endif %}>manual</option>
       </select>
     </label>
+    <input type="hidden" name="article_stage" value="{{ article_stage_filter|default:'' }}">
     <button class="primary-button" type="submit">Terapkan <span aria-hidden="true">→</span></button>
     <div class="filter-actions">
       <button class="refresh-button" type="button">Muat ulang</button>
@@ -111,7 +125,7 @@
   {% if stages %}
   <div class="dag-flow" role="list" aria-label="Tahapan pipeline Medallion">
     {% for st in stages %}
-    <div class="flow-step{% if st.status == 'ok' %} is-ok{% elif st.status == 'warn' %} is-warn{% elif st.status == 'offline' %} is-offline{% endif %}" role="listitem">
+    <div class="flow-step{% if st.status == 'ok' %} is-ok{% elif st.status == 'warn' %} is-warn{% elif st.status == 'offline' %} is-offline{% endif %}{% if has_running_dag %} is-active-pulse{% endif %}" role="listitem">
       <span class="flow-code">{{ st.code }}</span>
       <strong>{{ st.title }}</strong>
       <span class="flow-metric">{{ st.metric }}</span>
@@ -151,9 +165,116 @@
   </div>
 </section>
 
+<section class="panel stream-panel" aria-labelledby="stream-title">
+  <div class="section-heading panel-heading">
+    <div>
+      <span class="section-index">04 / ALIRAN REALTIME BERITA</span>
+      <h2 id="stream-title">Jejak pemrosesan berita &amp; clustering di DAG</h2>
+    </div>
+    <span class="panel-tag">LIVE STREAM · {{ article_traces|length }} ARTIKEL TERBARU</span>
+  </div>
+  <p class="section-description">Pantau perjalanan berita terbaru mulai dari masuk ke Bronze layer, ekstraksi TF-IDF dan klasterisasi topik oleh NLP DAG, hingga tampil pada Gold daily stats dan dashboard.</p>
+
+  {% if stream_counts %}
+  <div class="stream-summary" aria-label="Ringkasan tahap berita terbaru">
+    <div class="stream-pill"><span>Sampel Terbaru</span><strong>{{ stream_counts.total }} artikel</strong></div>
+    <div class="stream-pill is-running"><span>Antrean NLP DAG</span><strong>{{ stream_counts.queued }}</strong></div>
+    <div class="stream-pill"><span>Singleton</span><strong>{{ stream_counts.singleton }}</strong></div>
+    <div class="stream-pill is-success"><span>Terklaster ke Topik</span><strong>{{ stream_counts.clustered }}</strong></div>
+    <div class="stream-pill is-trending"><span>Trending Dashboard</span><strong>{{ stream_counts.trending }}</strong></div>
+  </div>
+  {% endif %}
+
+  <div class="stage-chips" role="navigation" aria-label="Saring tahap pemrosesan berita">
+    <a class="stage-chip{% if not article_stage_filter %} is-active{% endif %}" href="?dag={{ dag_filter|urlencode }}&amp;status={{ status_filter|urlencode }}&amp;trigger={{ trigger_filter|urlencode }}">Semua Tahap</a>
+    <a class="stage-chip{% if article_stage_filter == 'clustered' %} is-active{% endif %}" href="?dag={{ dag_filter|urlencode }}&amp;status={{ status_filter|urlencode }}&amp;trigger={{ trigger_filter|urlencode }}&amp;article_stage=clustered">Terklaster ke Topik</a>
+    <a class="stage-chip{% if article_stage_filter == 'queued' %} is-active{% endif %}" href="?dag={{ dag_filter|urlencode }}&amp;status={{ status_filter|urlencode }}&amp;trigger={{ trigger_filter|urlencode }}&amp;article_stage=queued">Antrean NLP DAG</a>
+    <a class="stage-chip{% if article_stage_filter == 'singleton' %} is-active{% endif %}" href="?dag={{ dag_filter|urlencode }}&amp;status={{ status_filter|urlencode }}&amp;trigger={{ trigger_filter|urlencode }}&amp;article_stage=singleton">Singleton (Tunggu Serupa)</a>
+  </div>
+
+  {% if article_traces %}
+  <div class="trace-list" aria-label="Daftar jejak pemrosesan berita di DAG">
+    {% for item in article_traces %}
+    <article class="trace-card">
+      <div class="trace-head">
+        <div class="trace-meta">
+          <span class="source-tag">{{ item.source }}</span>
+          <time class="trace-time">{% if item.published_at %}{{ item.published_at|date:'d M Y H:i' }} UTC{% else %}Baru masuk{% endif %}</time>
+        </div>
+        <span class="status-badge is-{{ item.stage_badge }}">{{ item.stage_label }}</span>
+      </div>
+      <h3 class="trace-title">
+        {% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.title }} <span aria-hidden="true">↗</span></a>{% else %}{{ item.title }}{% endif %}
+      </h3>
+      <ol class="trace-stepper" aria-label="Tahapan DAG artikel">
+        {% for step in item.steps %}
+        <li class="trace-node is-{{ step.state }}">
+          <span class="trace-node-code">{{ step.code }} · {{ step.name }}</span>
+          <strong class="trace-node-detail">{{ step.detail }}</strong>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if item.topic_id %}
+      <div class="trace-cluster-foot">
+        <a class="trace-topic-link" href="{% url 'topic_detail' item.topic_id %}?window=all">
+          <span>Topik Klaster:</span>
+          <strong>{{ item.topic_label|default:item.topic_id }}</strong>
+          {% if item.is_trending %}<span class="trending-badge">TRENDING</span>{% endif %}
+          <span aria-hidden="true">→</span>
+        </a>
+        {% if item.topic_keywords %}
+        <div class="trace-keywords" aria-label="Kata kunci NLP">
+          {% for kw in item.topic_keywords|slice:":4" %}<span>{{ kw }}</span>{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty-inline">Belum ada artikel pada tahap filter ini. Jalankan ingestion DAG atau klik "Semua Tahap".</p>
+  {% endif %}
+
+  {% if cluster_preview %}
+  <div class="cluster-preview-block">
+    <div class="cluster-preview-head">
+      <span class="section-index">PENGELOMPOKAN TOPIK NLP</span>
+      <strong>Klaster topik aktif beserta berita penyusunnya</strong>
+    </div>
+    <div class="cluster-preview-grid">
+      {% for cluster in cluster_preview %}
+      <article class="cluster-preview-card">
+        <div class="cluster-card-top">
+          <a class="cluster-card-title" href="{% url 'topic_detail' cluster.topic_id %}?window=all">{{ cluster.label }}</a>
+          {% if cluster.is_trending %}<span class="trending-badge">TRENDING</span>{% else %}<span class="trigger-pill">Skor {{ cluster.trend_score }}</span>{% endif %}
+        </div>
+        <p class="cluster-card-meta">{{ cluster.article_count }} artikel · {{ cluster.portal_count }} portal ({% if cluster.portals %}{{ cluster.portals|join:", " }}{% else %}lintas media{% endif %})</p>
+        {% if cluster.keywords %}
+        <div class="trace-keywords">
+          {% for kw in cluster.keywords|slice:":4" %}<span>{{ kw }}</span>{% endfor %}
+        </div>
+        {% endif %}
+        {% if cluster.samples %}
+        <ul class="cluster-sample-list">
+          {% for s in cluster.samples %}
+          <li>
+            <span class="cluster-sample-src">{{ s.source }}</span>
+            {% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>{% else %}<span>{{ s.title }}</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+
 {% if nlp_health %}
 <section class="panel" aria-labelledby="health-title">
-  <div class="section-heading panel-heading"><div><span class="section-index">04 / KESEHATAN LAYER</span><h2 id="health-title">Portal &amp; mesin NLP</h2></div><span class="panel-tag">TELEMETRI DATABASE</span></div>
+  <div class="section-heading panel-heading"><div><span class="section-index">05 / KESEHATAN LAYER</span><h2 id="health-title">Portal &amp; mesin NLP</h2></div><span class="panel-tag">TELEMETRI DATABASE</span></div>
   <p class="section-description">Distribusi artikel per portal dari Bronze layer dan status kapasitas vocabulary TF-IDF pada Silver layer.</p>
   <div class="health-grid">
     <div class="health-box">
@@ -205,7 +326,7 @@
 {% endif %}
 
 <section class="panel ranking-panel" aria-labelledby="runs-title">
-  <div class="section-heading panel-heading"><div><span class="section-index">05 / RIWAYAT EKSEKUSI</span><h2 id="runs-title">Log eksekusi DAG</h2></div><span class="panel-tag">{{ filtered_run_count }} / {{ total_runs }} RUN</span></div>
+  <div class="section-heading panel-heading"><div><span class="section-index">06 / RIWAYAT EKSEKUSI</span><h2 id="runs-title">Log eksekusi DAG</h2></div><span class="panel-tag">{{ filtered_run_count }} / {{ total_runs }} RUN</span></div>
   <p class="section-description">Riwayat eksekusi task dari Airflow, fallback scheduler, maupun CLI beserta durasi dan detail metrik per batch.</p>
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">DAG &amp; Task</th><th scope="col">Trigger</th><th scope="col">Status</th><th scope="col">Mulai (UTC)</th><th scope="col">Durasi</th><th scope="col">Ringkasan Output</th></tr></thead>
@@ -223,7 +344,7 @@
         <td data-label="Ringkasan Output" class="run-summary">
           <div>{{ run.output_summary }}</div>
           {% if run.detail_items %}
-          <details class="run-details">
+          <details class="run-details" data-run-id="{{ run.run_id }}">
             <summary>Lihat rincian metrik</summary>
             <dl>
               {% for item in run.detail_items %}
