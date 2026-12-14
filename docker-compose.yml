@@ -1,0 +1,184 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: airflow
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/airflow/dags
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "${AIRFLOW_DAGS_PAUSED_AT_CREATION:-false}"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_POSTGRES_USER:-airflow}:${AIRFLOW_POSTGRES_PASSWORD:-airflow}@airflow-postgres/${AIRFLOW_POSTGRES_DB:-airflow}
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-local-airflow-jwt-secret-change-me}
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    MONGO_URI: mongodb://mongodb:27017
+    MONGO_DB_NAME: ${MONGO_DB_NAME:-news_monitoring_db}
+    AIRFLOW_INGESTION_SCHEDULE: ${AIRFLOW_INGESTION_SCHEDULE:-0 */3 * * *}
+    AIRFLOW_ANALYTICS_SCHEDULE: ${AIRFLOW_ANALYTICS_SCHEDULE:-10,40 * * * *}
+  volumes:
+    - ./airflow/dags:/opt/airflow/airflow/dags:ro
+    - airflow_logs:/opt/airflow/logs
+  depends_on:
+    mongodb:
+      condition: service_healthy
+    airflow-postgres:
+      condition: service_healthy
+  logging: *default-logging
+
+services:
+  mongodb:
+    image: mongo:9.0
+    container_name: news_mongodb
+    restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "0.5"]
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27018}:27017"
+    volumes:
+      - mongo_data:/data/db
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME:-news_monitoring_db}
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app
+    container_name: news_api
+    restart: unless-stopped
+    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "${API_PORT:-8001}:8000"
+    environment:
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-news_monitoring_db}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  airflow-postgres:
+    image: postgres:16-alpine
+    container_name: news_airflow_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${AIRFLOW_POSTGRES_USER:-airflow}
+      POSTGRES_PASSWORD: ${AIRFLOW_POSTGRES_PASSWORD:-airflow}
+      POSTGRES_DB: ${AIRFLOW_POSTGRES_DB:-airflow}
+    volumes:
+      - airflow_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AIRFLOW_POSTGRES_USER:-airflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: news_airflow_init
+    command: db migrate
+
+  airflow-apiserver:
+    <<: *airflow-common
+    container_name: news_airflow_apiserver
+    restart: unless-stopped
+    command: api-server
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/v2/monitor/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: news_airflow_scheduler
+    restart: unless-stopped
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: news_airflow_dag_processor
+    restart: unless-stopped
+    command: dag-processor
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: src/dashboard/Dockerfile
+    container_name: news_dashboard
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_PORT:-8000}:8000"
+    environment:
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-news_monitoring_db}
+      API_BASE_URL: http://api:8000
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-dashboard-development-only}
+      AIRFLOW_INGESTION_SCHEDULE: ${AIRFLOW_INGESTION_SCHEDULE:-0 */3 * * *}
+      AIRFLOW_ANALYTICS_SCHEDULE: ${AIRFLOW_ANALYTICS_SCHEDULE:-10,40 * * * *}
+      INGESTION_INTERVAL_SECONDS: ${INGESTION_INTERVAL_SECONDS:-10800}
+      ANALYTICS_INTERVAL_SECONDS: ${ANALYTICS_INTERVAL_SECONDS:-1800}
+      FASTAPI_HEALTH_URL: http://api:8000/health
+      AIRFLOW_HEALTH_URL: http://airflow-apiserver:8080/api/v2/monitor/health
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    logging: *default-logging
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app
+    container_name: news_scheduler
+    profiles: ["fallback"]
+    restart: unless-stopped
+    command: python -m src.scheduler
+    environment:
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-news_monitoring_db}
+      INGESTION_INTERVAL_SECONDS: ${INGESTION_INTERVAL_SECONDS:-10800}
+      ANALYTICS_INTERVAL_SECONDS: ${ANALYTICS_INTERVAL_SECONDS:-1800}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      api:
+        condition: service_started
+    logging: *default-logging
+
+volumes:
+  mongo_data:
+  airflow_postgres_data:
+  airflow_logs:
