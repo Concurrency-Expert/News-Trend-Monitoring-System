@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -19,6 +20,10 @@ try:
 except ImportError:  # Allow local importing/testing outside an Airflow runtime.
     DAG = None
     PythonOperator = None
+
+ANALYTICS_SCHEDULE = (
+    os.getenv("AIRFLOW_ANALYTICS_SCHEDULE", "*/30 * * * *").strip() or "*/30 * * * *"
+)
 
 
 def run_news_analytics(**context: Any) -> dict[str, Any]:
@@ -39,7 +44,7 @@ if DAG is not None and PythonOperator is not None:
         dag_id="news_analytics_pipeline",
         default_args=default_args,
         description="Cluster unassigned Indonesian news articles and update trend scores.",
-        schedule="*/30 * * * *",
+        schedule=ANALYTICS_SCHEDULE,
         start_date=datetime(2026, 11, 1, tzinfo=timezone.utc),
         catchup=False,
         max_active_runs=1,
