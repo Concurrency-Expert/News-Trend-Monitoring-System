@@ -146,3 +146,18 @@ def ensure_analytics_indexes(db: Database) -> None:
         logger.info("MongoDB analytics indexes verified successfully.")
     except PyMongoError as exc:
         logger.warning("Failed to create/verify analytics indexes: %s", exc)
+
+
+def ensure_pipeline_run_indexes(db: Database) -> None:
+    """Create or verify indexes required for the `pipeline_runs` telemetry collection."""
+    try:
+        runs_col = db["pipeline_runs"]
+        runs_col.create_index("run_id", unique=True)
+        runs_col.create_index(
+            [("dag_id", pymongo.ASCENDING), ("started_at", pymongo.DESCENDING)]
+        )
+        runs_col.create_index([("started_at", pymongo.DESCENDING)])
+        runs_col.create_index([("status", pymongo.ASCENDING)])
+        logger.info("MongoDB pipeline_runs indexes verified successfully.")
+    except PyMongoError as exc:
+        logger.warning("Failed to create/verify pipeline_runs indexes: %s", exc)

@@ -14,8 +14,12 @@ from src.analytics import (
     TrendCalculator,
     evaluate_thresholds,
 )
-from src.api.schemas import TopicDocument, VocabularyStateDocument
-from src.database.repository import NewsRepository
+from src.api.schemas import (
+    PipelineRunDocument,
+    TopicDocument,
+    VocabularyStateDocument,
+)
+from src.database.repository import NewsRepository, PipelineRunRepository
 
 
 def _matches_filter(doc: dict[str, Any], query: dict[str, Any]) -> bool:
@@ -395,3 +399,80 @@ def test_calibration_evaluate_thresholds_sweep():
         assert row["total_articles"] == 3
         assert row["assigned_articles"] + row["singleton_articles"] == 3
         assert 0.0 <= row["assigned_ratio"] <= 1.0
+
+
+def test_pipeline_run_document_and_repository_lifecycle():
+    db = FakeDatabase()
+    run_repo = PipelineRunRepository(db=db, ensure_idx=False)
+    t0 = datetime(2026, 12, 13, 8, 0, tzinfo=timezone.utc)
+
+    doc = PipelineRunDocument(
+        run_id="run_test_001",
+        dag_id="news_ingestion_pipeline",
+        task_id="run_dual_channel_ingestion",
+        trigger="airflow",
+        status="running",
+        started_at=t0,
+    )
+    assert doc.status == "running"
+
+    run_repo.record_start(
+        run_id="run_test_001",
+        dag_id="news_ingestion_pipeline",
+        task_id="run_dual_channel_ingestion",
+        trigger="airflow",
+        started_at=t0,
+    )
+    run_repo.record_finish(
+        run_id="run_test_001",
+        status="success",
+        finished_at=t0 + timedelta(seconds=12),
+        duration_seconds=12.34,
+        metrics={"total_discovered": 10, "total_saved": 4},
+    )
+
+    run_repo.record_start(
+        run_id="run_test_002",
+        dag_id="news_analytics_pipeline",
+        task_id="cluster_and_score_topics",
+        trigger="manual",
+        started_at=t0 + timedelta(minutes=5),
+    )
+    run_repo.record_finish(
+        run_id="run_test_002",
+        status="failed",
+        finished_at=t0 + timedelta(minutes=5, seconds=2),
+        duration_seconds=2.1,
+        error_message="Connection reset",
+    )
+
+    all_runs = run_repo.get_recent_runs(limit=10)
+    assert [r["run_id"] for r in all_runs] == ["run_test_002", "run_test_001"]
+    assert all_runs[0]["status"] == "failed"
+    assert all_runs[0]["error_message"] == "Connection reset"
+    assert all_runs[1]["status"] == "success"
+    assert all_runs[1]["metrics"]["total_saved"] == 4
+
+    failed_only = run_repo.get_recent_runs(status="failed", limit=10)
+    assert len(failed_only) == 1
+    assert failed_only[0]["dag_id"] == "news_analytics_pipeline"
+
+    # Verify NewsAnalyticsPipeline.run() automatically logs telemetry to `pipeline_runs`.
+    analytics_repo = NewsRepository(db=db, ensure_idx=True)
+    db["articles"].insert_one(
+        _article("tr1", "Saham Bank Naik", "saham bank menguat hari ini", "cnbc", t0)
+    )
+    db["articles"].insert_one(
+        _article("tr2", "Saham Bank Menguat", "saham bank terus naik", "kompas", t0)
+    )
+    pipeline = NewsAnalyticsPipeline(
+        repository=analytics_repo,
+        clusterer=TopicClusterer(similarity_threshold=0.35, min_cluster_size=2),
+    )
+    summary = pipeline.run(batch_time=t0 + timedelta(minutes=10))
+    analytics_runs = run_repo.get_recent_runs(
+        dag_id="news_analytics_pipeline", status="success", limit=10
+    )
+    assert len(analytics_runs) == 1
+    assert analytics_runs[0]["metrics"]["topics_created"] == summary["topics_created"] == 1
+    assert analytics_runs[0]["metrics"]["daily_stats_updated"] == 1

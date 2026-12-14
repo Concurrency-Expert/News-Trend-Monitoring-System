@@ -31,6 +31,8 @@ def run_news_ingestion(**context: Any) -> dict[str, Any]:
     """Execute one batch of NewsIngestionPipeline."""
     del context
     pipeline = NewsIngestionPipeline()
+    if hasattr(pipeline, "default_trigger"):
+        pipeline.default_trigger = "airflow"
     result = pipeline.run()
     logger.info("Airflow ingestion finished: %s", result)
     return result

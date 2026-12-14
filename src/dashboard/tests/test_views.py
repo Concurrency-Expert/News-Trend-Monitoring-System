@@ -8,6 +8,8 @@ from pymongo.errors import ServerSelectionTimeoutError
 
 from monitor.api_client import fetch_stats_summary, fetch_topic_articles, fetch_topic_history, fetch_trends
 from monitor.data import _load_window_trends, _normalize_trend_items, _safe_url, load_overview, load_topic
+from monitor.data import _safe_url
+from monitor.pipeline_data import build_pipeline_error_context
 from components.charts import build_daily_chart
 from components.kpi_cards import build_kpi_cards
 
@@ -302,3 +304,153 @@ class DashboardTests(SimpleTestCase):
         self.assertEqual(result["trends_14d"][0]["topic_id"], "t-14d")
         mock_fetch_trends.assert_any_call(window="7d", limit=5)
         mock_fetch_trends.assert_any_call(window="14d", limit=5)
+    @patch("monitor.views.load_pipeline_overview")
+    def test_pipeline_monitor_renders_dags_and_run_history(self, load):
+        now = datetime(2026, 12, 13, 10, 0, tzinfo=timezone.utc)
+        load.return_value = {
+            "dags": [
+                {
+                    "dag_id": "news_ingestion_pipeline",
+                    "task_id": "run_dual_channel_ingestion",
+                    "layer": "BRONZE",
+                    "schedule": "0 */3 * * *",
+                    "schedule_label": "Setiap 3 jam",
+                    "owner": "Evan Haryo Widodo",
+                    "retries": 2,
+                    "retry_delay": "5 menit",
+                    "tags": ["ingestion", "bronze"],
+                    "description": "Ingestion pipeline",
+                    "upstream": "Portal Berita",
+                    "downstream": "news_analytics_pipeline",
+                    "last_status": "success",
+                    "last_status_label": "Berhasil",
+                    "last_started_at": now,
+                    "last_duration": "12.50 dtk",
+                    "total_runs": 1,
+                    "success_runs": 1,
+                    "failed_runs": 0,
+                    "success_rate": 100,
+                },
+                {
+                    "dag_id": "news_analytics_pipeline",
+                    "task_id": "cluster_and_score_topics",
+                    "layer": "SILVER & GOLD",
+                    "schedule": "*/30 * * * *",
+                    "schedule_label": "Setiap 30 menit",
+                    "owner": "nlp-team",
+                    "retries": 1,
+                    "retry_delay": "5 menit",
+                    "tags": ["nlp", "analytics"],
+                    "description": "NLP pipeline",
+                    "upstream": "news_ingestion_pipeline",
+                    "downstream": "FastAPI & Django Dashboard",
+                    "last_status": "success",
+                    "last_status_label": "Berhasil",
+                    "last_started_at": now,
+                    "last_duration": "6.63 dtk",
+                    "total_runs": 1,
+                    "success_runs": 1,
+                    "failed_runs": 0,
+                    "success_rate": 100,
+                },
+            ],
+            "dag_options": ["news_ingestion_pipeline", "news_analytics_pipeline"],
+            "dag_filter": "",
+            "status_filter": "",
+            "cards": [
+                {"key": "dag_count", "label": "DAG Terdaftar", "value": 2, "hint": "2 DAG"},
+                {"key": "success_rate", "label": "Keberhasilan Run", "value": "100%", "hint": "2 dari 2"},
+                {"key": "unassigned_articles", "label": "Antrean Artikel", "value": 119, "hint": "Menunggu NLP"},
+                {"key": "vocab_saturation", "label": "Saturasi Vocab", "value": "60.7%", "hint": "9.108 / 15.000"},
+            ],
+            "stages": [
+                {"code": "BRONZE", "title": "Ingestion", "subtitle": "RSS + Index", "metric": "176 artikel", "detail": "4 portal", "status": "ok"},
+                {"code": "SILVER", "title": "NLP Clustering", "subtitle": "TF-IDF", "metric": "22 topik aktif", "detail": "32.4% terklaster", "status": "ok"},
+            ],
+            "portals": [
+                {"source": "cnbc", "count": 78, "percentage": 44.3, "latest_published_at": now},
+            ],
+            "nlp_health": {
+                "has_state": True,
+                "terms_count": 9108,
+                "terms_display": "9.108",
+                "max_features": 15000,
+                "max_features_display": "15.000",
+                "saturation_pct": 60.7,
+                "total_docs": 175,
+                "ngram_label": "Unigram + Bigram",
+                "min_ngram_df": 2,
+                "max_df_pct": 60,
+                "updated_at": now,
+                "total_articles": 176,
+                "assigned_articles": 57,
+                "unassigned_articles": 119,
+                "assigned_pct": 32.4,
+                "active_topics": 22,
+                "archived_topics": 0,
+                "total_topics": 22,
+                "daily_stats_count": 22,
+                "trending_count": 1,
+                "latest_stats_date": "2026-12-13",
+            },
+            "runs": [
+                {
+                    "run_id": "news_analytics_pipeline__20261213T100000_ab12cd",
+                    "dag_id": "news_analytics_pipeline",
+                    "task_id": "cluster_and_score_topics",
+                    "trigger": "airflow",
+                    "status": "success",
+                    "status_label": "Berhasil",
+                    "started_at": now,
+                    "finished_at": now,
+                    "duration_display": "6.63 dtk",
+                    "output_summary": "57/175 terklaster · 22 topik aktif · 22 daily stats",
+                    "error_message": None,
+                }
+            ],
+            "has_runs": True,
+            "latest_run_at": now,
+            "db_connected": True,
+        }
+        response = self.client.get("/pipeline/")
+        self.assertEqual(response.status_code, 200)
+        load.assert_called_once_with(dag_filter="", status_filter="")
+        self.assertContains(response, "Airflow &amp; DAG")
+        self.assertContains(response, "news_ingestion_pipeline")
+        self.assertContains(response, "news_analytics_pipeline")
+        self.assertContains(response, "9.108 / 15.000")
+        self.assertContains(response, "57/175 terklaster")
+
+    @patch("monitor.views.load_pipeline_overview")
+    def test_pipeline_monitor_ajax_filter_returns_fragment(self, load):
+        load.return_value = build_pipeline_error_context(
+            dag_filter="news_analytics_pipeline", status_filter="success", error=""
+        )
+        load.return_value["db_connected"] = True
+        response = self.client.get(
+            "/pipeline/?dag=news_analytics_pipeline&status=success",
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(response.status_code, 200)
+        load.assert_called_once_with(
+            dag_filter="news_analytics_pipeline", status_filter="success"
+        )
+        self.assertContains(response, 'id="pipeline-fragment"')
+        self.assertContains(response, 'data-dag="news_analytics_pipeline"')
+        self.assertNotContains(response, "<html")
+        self.assertNotContains(response, 'src="/static/monitor/pipeline.js"')
+
+    @patch("monitor.views.load_pipeline_overview", side_effect=ServerSelectionTimeoutError("down"))
+    def test_pipeline_monitor_database_outage_has_visible_status(self, _load):
+        response = self.client.get("/pipeline/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "MongoDB belum dapat dihubungi")
+
+    @patch("monitor.views.load_pipeline_overview")
+    def test_pipeline_monitor_empty_runs_shows_guidance(self, load):
+        ctx = build_pipeline_error_context(error="")
+        ctx["db_connected"] = True
+        load.return_value = ctx
+        response = self.client.get("/pipeline/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Belum ada riwayat eksekusi di koleksi")

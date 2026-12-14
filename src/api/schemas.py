@@ -1,12 +1,13 @@
 """Pydantic data contracts for MongoDB documents (Bronze, Silver, Gold) and FastAPI responses."""
 
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
 TopicStatus = Literal["active", "archived"]
 TrendWindow = Literal["24h", "7d", "14d"]
+PipelineRunStatus = Literal["running", "success", "failed"]
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +86,21 @@ class VocabularyStateDocument(BaseModel):
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
+
+
+class PipelineRunDocument(BaseModel):
+    """Execution telemetry document stored in the `pipeline_runs` collection."""
+
+    run_id: str = Field(..., min_length=1)
+    dag_id: str = Field(..., min_length=1)
+    task_id: str = Field(..., min_length=1)
+    trigger: str = Field(default="manual", min_length=1)
+    status: PipelineRunStatus = "running"
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = Field(default=None, ge=0.0)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    error_message: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

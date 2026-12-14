@@ -2,12 +2,15 @@ from datetime import datetime, timezone
 import logging
 import time
 from typing import Any, Dict, Optional
+from uuid import uuid4
 import pymongo
 from pymongo.collection import Collection
+from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from src.ingestion.preprocessor import generate_url_hash
 from src.ingestion.rss.feed_fetcher import RSSFeedFetcher
 from src.database.mongo_client import ensure_indexes, get_database
+from src.database.repository import PipelineRunRepository
 from src.api.schemas import ArticleDocument
 from src.ingestion.scrapers.factory import ScraperFactory
 logger = logging.getLogger(__name__)
@@ -22,6 +25,7 @@ class NewsIngestionPipeline:
         self.db = get_database(client=mongo_client)
         self.collection: Collection = self.db["articles"]
         ensure_indexes(self.collection)
+        self.default_trigger: str = "manual"
 
     
 
@@ -156,30 +160,61 @@ class NewsIngestionPipeline:
 
     def run(self) -> Dict[str, Any]:
         start_time = time.time()
+        started_at = datetime.now(timezone.utc)
+        run_id = f"news_ingestion_pipeline__{started_at.strftime('%Y%m%dT%H%M%S')}_{uuid4().hex[:6]}"
+        run_repo = PipelineRunRepository(
+            db=self.db, ensure_idx=isinstance(self.db, Database)
+        )
+        run_repo.record_start(
+            run_id=run_id,
+            dag_id="news_ingestion_pipeline",
+            task_id="run_dual_channel_ingestion",
+            trigger=self.default_trigger,
+            started_at=started_at,
+        )
+
         logger.info("Starting news ingestion pipeline for all portals...")
         total_saved = 0
         total_discovered = 0
         portal_metrics = {}
- 
-        for source in self.supported_sources:
-            metrics = self.run_portal(source)
-            portal_metrics[source] = metrics
-            total_saved += metrics.get("saved", 0)
-            total_discovered += metrics.get("discovered", 0)
 
-        elapsed = time.time() - start_time
+        try:
+            for source in self.supported_sources:
+                metrics = self.run_portal(source)
+                portal_metrics[source] = metrics
+                total_saved += metrics.get("saved", 0)
+                total_discovered += metrics.get("discovered", 0)
 
-        logger.info(
-            f"Pipeline finished in {elapsed:.2f}s. "
-            f"Discovered: {total_discovered}, Saved: {total_saved} new articles."
-        )
-
-        return {
-            "total_discovered": total_discovered,
-            "total_saved": total_saved,
-            "elapsed_seconds": round(elapsed, 2),
-            "details": portal_metrics,
-        }
+            elapsed = time.time() - start_time
+            result = {
+                "total_discovered": total_discovered,
+                "total_saved": total_saved,
+                "elapsed_seconds": round(elapsed, 2),
+                "details": portal_metrics,
+            }
+            run_repo.record_finish(
+                run_id=run_id,
+                status="success",
+                finished_at=datetime.now(timezone.utc),
+                duration_seconds=elapsed,
+                metrics=result,
+            )
+            logger.info(
+                f"Pipeline finished in {elapsed:.2f}s. "
+                f"Discovered: {total_discovered}, Saved: {total_saved} new articles."
+            )
+            return result
+        except Exception as exc:
+            elapsed = time.time() - start_time
+            run_repo.record_finish(
+                run_id=run_id,
+                status="failed",
+                finished_at=datetime.now(timezone.utc),
+                duration_seconds=elapsed,
+                metrics={"total_discovered": total_discovered, "total_saved": total_saved},
+                error_message=str(exc),
+            )
+            raise
 
 if __name__ == "__main__":
     logging.basicConfig(

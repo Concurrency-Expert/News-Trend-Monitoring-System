@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
+import logging
+from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence, Union
 
 import pymongo
 from pydantic import BaseModel
 from pymongo import UpdateOne
 from pymongo.collection import Collection
 from pymongo.database import Database
+from pymongo.errors import PyMongoError
 
 from src.api.schemas import (
+    PipelineRunDocument,
     TopicDailyStatsDocument,
     TopicDocument,
     TrendWindow,
@@ -20,8 +23,11 @@ from src.api.schemas import (
 from src.database.mongo_client import (
     ensure_all_indexes,
     ensure_analytics_indexes,
+    ensure_pipeline_run_indexes,
     get_database,
 )
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from src.analytics.topic_clusterer import ClusteringResult
@@ -366,6 +372,101 @@ class NewsDatabaseRepository:
     def ensure_indexes(self) -> None:
         """Ensure required indexes exist across all managed collections."""
         ensure_all_indexes(self.db)
+
+
+class PipelineRunRepository:
+    """Repository managing execution telemetry in the `pipeline_runs` collection."""
+
+    def __init__(
+        self,
+        db: Optional[Database] = None,
+        ensure_idx: bool = False,
+    ) -> None:
+        self.db: Database = db if db is not None else get_database()
+        self.collection: Collection = self.db["pipeline_runs"]
+        if ensure_idx:
+            ensure_pipeline_run_indexes(self.db)
+
+    def record_start(
+        self,
+        *,
+        run_id: str,
+        dag_id: str,
+        task_id: str,
+        trigger: str = "manual",
+        started_at: Optional[datetime] = None,
+    ) -> dict[str, Any]:
+        """Insert or update a `running` execution telemetry record."""
+        start_dt = started_at or datetime.now(timezone.utc)
+        payload = PipelineRunDocument(
+            run_id=run_id,
+            dag_id=dag_id,
+            task_id=task_id,
+            trigger=trigger,
+            status="running",
+            started_at=start_dt,
+        ).model_dump()
+        try:
+            self.collection.update_one(
+                {"run_id": run_id},
+                {"$set": payload},
+                upsert=True,
+            )
+        except PyMongoError as exc:
+            logger.warning("Failed to record pipeline run start (%s): %s", run_id, exc)
+        return payload
+
+    def record_finish(
+        self,
+        *,
+        run_id: str,
+        status: Literal["success", "failed"],
+        finished_at: Optional[datetime] = None,
+        duration_seconds: Optional[float] = None,
+        metrics: Optional[dict[str, Any]] = None,
+        error_message: Optional[str] = None,
+    ) -> None:
+        """Update execution telemetry upon completion or failure."""
+        end_dt = finished_at or datetime.now(timezone.utc)
+        update_fields: dict[str, Any] = {
+            "status": status,
+            "finished_at": end_dt,
+            "duration_seconds": (
+                round(float(duration_seconds), 2)
+                if duration_seconds is not None
+                else None
+            ),
+            "metrics": dict(metrics or {}),
+            "error_message": error_message,
+        }
+        try:
+            self.collection.update_one(
+                {"run_id": run_id},
+                {"$set": update_fields},
+                upsert=True,
+            )
+        except PyMongoError as exc:
+            logger.warning("Failed to record pipeline run finish (%s): %s", run_id, exc)
+
+    def get_recent_runs(
+        self,
+        *,
+        dag_id: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Return recent pipeline runs ordered newest-first by `started_at`."""
+        query: dict[str, Any] = {}
+        if dag_id:
+            query["dag_id"] = dag_id
+        if status:
+            query["status"] = status
+        cursor = (
+            self.collection.find(query, {"_id": 0})
+            .sort([("started_at", pymongo.DESCENDING)])
+            .limit(max(1, int(limit)))
+        )
+        return list(cursor)
 
 
 class NewsRepository:

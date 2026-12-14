@@ -7,6 +7,7 @@ from pymongo.errors import PyMongoError
 from components.kpi_cards import build_kpi_cards
 
 from .data import load_overview, load_topic
+from .pipeline_data import build_pipeline_error_context, load_pipeline_overview
 
 
 def _filters(request):
@@ -54,3 +55,24 @@ def topic_detail(request, topic_id):
     data["label"] = data["topic"].get("label") or data["topic"].get("topic_name") or "Topik berita"
     data["keywords"] = data["topic"].get("keywords", [])
     return render(request, "monitor/topic.html", data)
+
+
+@vary_on_headers("X-Requested-With")
+def pipeline_monitor(request):
+    dag_filter = request.GET.get("dag", "").strip()[:100]
+    status_filter = request.GET.get("status", "").strip()[:32]
+    try:
+        data = load_pipeline_overview(dag_filter=dag_filter, status_filter=status_filter)
+        data["error"] = ""
+    except PyMongoError:
+        data = build_pipeline_error_context(
+            dag_filter=dag_filter,
+            status_filter=status_filter,
+            error="MongoDB belum dapat dihubungi. Periksa layanan dan coba muat ulang halaman.",
+        )
+    fragment = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    data["base_template"] = (
+        "monitor/pipeline_fragment.html" if fragment else "monitor/base.html"
+    )
+    data["fragment"] = fragment
+    return render(request, "monitor/pipeline.html", data)
