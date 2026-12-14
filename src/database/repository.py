@@ -379,6 +379,164 @@ class NewsDatabaseRepository:
         """Ensure required indexes exist across all managed collections."""
         ensure_all_indexes(self.db)
 
+    def get_live_pipeline_snapshot(
+        self, article_limit: int = 20, run_limit: int = 10
+    ) -> dict[str, Any]:
+        """Return live Medallion counts, recent DAG runs, and per-article traces."""
+        total_articles = self.articles.count_total_articles()
+        unassigned_articles = self.articles.count_unassigned_articles()
+        clustered_articles = max(0, total_articles - unassigned_articles)
+        topic_counts = self.topics.count_topics_by_status()
+        active_topics = int(topic_counts.get("active", 0))
+        archived_topics = int(topic_counts.get("archived", 0))
+        trending_topics = self.daily_stats.count_trending_topics()
+
+        seen_keys: set[str] = set()
+        recent_runs: list[dict[str, Any]] = []
+        try:
+            nlp_state = self.db["nlp_state"].find_one(
+                {"state_id": "tfidf_vectorizer"},
+                {"_id": 0, "seen_doc_keys": 1},
+            )
+            if isinstance(nlp_state, dict):
+                seen_keys = set(nlp_state.get("seen_doc_keys") or [])
+        except (KeyError, PyMongoError):
+            seen_keys = set()
+
+        try:
+            recent_runs = list(
+                self.db["pipeline_runs"]
+                .find(
+                    {},
+                    {
+                        "_id": 0,
+                        "run_id": 1,
+                        "dag_id": 1,
+                        "status": 1,
+                        "trigger": 1,
+                        "started_at": 1,
+                        "finished_at": 1,
+                        "duration_seconds": 1,
+                    },
+                )
+                .sort([("started_at", pymongo.DESCENDING)])
+                .limit(max(1, int(run_limit)))
+            )
+        except (KeyError, PyMongoError):
+            recent_runs = []
+
+        raw_articles = list(
+            self.articles.collection.find(
+                {},
+                {
+                    "_id": 0,
+                    "url_hash": 1,
+                    "title": 1,
+                    "source": 1,
+                    "url": 1,
+                    "published_at": 1,
+                    "created_at": 1,
+                    "topic_id": 1,
+                },
+            )
+            .sort(
+                [
+                    ("created_at", pymongo.DESCENDING),
+                    ("published_at", pymongo.DESCENDING),
+                ]
+            )
+            .limit(max(1, int(article_limit)))
+        )
+
+        topic_ids = sorted(
+            {
+                str(doc["topic_id"])
+                for doc in raw_articles
+                if doc.get("topic_id")
+            }
+        )
+        topic_map: dict[str, dict[str, Any]] = {}
+        trending_set: set[str] = set()
+        if topic_ids:
+            for topic in self.topics.collection.find(
+                {"topic_id": {"$in": topic_ids}},
+                {
+                    "_id": 0,
+                    "topic_id": 1,
+                    "label": 1,
+                    "keywords": 1,
+                    "trend_score": 1,
+                },
+            ):
+                if topic.get("topic_id"):
+                    topic_map[str(topic["topic_id"])] = topic
+
+            latest_date = self.daily_stats.get_latest_stats_date()
+            if latest_date:
+                for stat in self.daily_stats.collection.find(
+                    {"date": latest_date, "topic_id": {"$in": topic_ids}},
+                    {"_id": 0, "topic_id": 1, "is_trending": 1},
+                ):
+                    if stat.get("topic_id") and stat.get("is_trending"):
+                        trending_set.add(str(stat["topic_id"]))
+
+        article_traces: list[dict[str, Any]] = []
+        for art in raw_articles:
+            url_hash = str(art.get("url_hash") or "")
+            topic_id = art.get("topic_id")
+            if topic_id:
+                tid = str(topic_id)
+                tinfo = topic_map.get(tid, {})
+                stage = "clustered"
+                topic_label = tinfo.get("label") or tid
+                keywords = list(tinfo.get("keywords") or [])[:5]
+                trend_score = round(float(tinfo.get("trend_score") or 0.0), 4)
+                is_trending = tid in trending_set
+            elif url_hash and url_hash in seen_keys:
+                stage = "singleton"
+                tid = None
+                topic_label = None
+                keywords = []
+                trend_score = 0.0
+                is_trending = False
+            else:
+                stage = "queued"
+                tid = None
+                topic_label = None
+                keywords = []
+                trend_score = 0.0
+                is_trending = False
+
+            article_traces.append(
+                {
+                    "url_hash": url_hash,
+                    "title": str(art.get("title") or ""),
+                    "source": str(art.get("source") or ""),
+                    "url": str(art.get("url") or ""),
+                    "published_at": art.get("published_at") or datetime.now(timezone.utc),
+                    "stage": stage,
+                    "topic_id": tid,
+                    "topic_label": topic_label,
+                    "keywords": keywords,
+                    "trend_score": trend_score,
+                    "is_trending": is_trending,
+                }
+            )
+
+        return {
+            "counts": {
+                "total_articles": total_articles,
+                "clustered_articles": clustered_articles,
+                "unassigned_articles": unassigned_articles,
+                "active_topics": active_topics,
+                "archived_topics": archived_topics,
+                "trending_topics": trending_topics,
+            },
+            "recent_runs": recent_runs,
+            "article_traces": article_traces,
+            "generated_at": datetime.now(timezone.utc),
+        }
+
 
 class PipelineRunRepository:
     """Repository managing execution telemetry in the `pipeline_runs` collection."""

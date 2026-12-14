@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from src.api.schemas import (
     ArticleSummaryItem,
+    PipelineLiveResponse,
     SourceBreakdownItem,
     StatsSummaryResponse,
     TopicArticlesResponse,
@@ -150,3 +151,27 @@ def get_stats_summary(
         trending_topics_count=trending_topics_count,
         sources=sources,
     )
+
+
+@router.get("/pipeline/live", response_model=PipelineLiveResponse)
+def get_pipeline_live(
+    article_limit: int = Query(
+        default=20,
+        ge=1,
+        le=60,
+        description="Maximum number of recent article lifecycle traces to return.",
+    ),
+    run_limit: int = Query(
+        default=10,
+        ge=1,
+        le=30,
+        description="Maximum number of recent DAG execution runs to return.",
+    ),
+    repo: NewsDatabaseRepository = Depends(get_repository),
+) -> PipelineLiveResponse:
+    """Return realtime pipeline telemetry, DAG runs, and per-article clustering flow."""
+    snapshot = repo.get_live_pipeline_snapshot(
+        article_limit=article_limit,
+        run_limit=run_limit,
+    )
+    return PipelineLiveResponse(**snapshot)

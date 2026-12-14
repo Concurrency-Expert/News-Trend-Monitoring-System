@@ -17,11 +17,11 @@ Sistem monitoring tren berita Indonesia lintas portal (**Detik**, **Republika**,
    - `TrendCalculator` mengarsipkan topik inaktif (`archive_after_hours`), menghitung `velocity`, `portal_count`, exponential recency decay, dan `trend_score` pada collection `topics`.
    - Agregasi harian pada collection `topic_daily_stats` memisahkan rolling 24-hour volume (`v_24h` untuk deteksi spike real-time) dari calendar-day UTC article count (`daily_volume`), serta menghitung `baseline_7d` (SMA-7), `baseline_14d` (SMA-14), `growth_rate` dengan Laplace smoothing, dan flag `is_trending` (`growth_rate >= 50.0` dan `v_24h >= 5`).
 4. **Serving Layer — FastAPI & Django Dashboard (`src/api/`, `src/dashboard/`):**
-   - **FastAPI (`src/api/`):** Menyediakan endpoint `/health`, `/api/trends` (`window=24h|7d|14d`), `/api/topics/{topic_id}/articles`, `/api/topics/{topic_id}/history`, dan `/api/stats/summary`.
-   - **Django Monitor UI (`src/dashboard/`):** Halaman Overview `/` (filter tanggal UTC & portal, chart 7 hari, tabel topik + growth, modal detail artikel, Light/Dark/System theme, jam WIB live) dan halaman Pipeline Monitor `/pipeline/` (status Airflow 3.4 API/Scheduler/DAG Processor + fallback scheduler, pipeline Bronze → Silver → Gold → Serving, kartu DAG `news_ingestion_pipeline` & `news_analytics_pipeline`, saturasi vocabulary NLP, serta riwayat `pipeline_runs` dengan filter DAG/status/trigger).
+   - **FastAPI (`src/api/`):** Menyediakan endpoint `/health`, `/api/trends` (`window=24h|7d|14d`), `/api/topics/{topic_id}/articles`, `/api/topics/{topic_id}/history`, `/api/stats/summary`, dan `/api/pipeline/live` (snapshot count Medallion, run DAG terakhir, serta jejak per artikel).
+   - **Django Monitor UI (`src/dashboard/`):** Halaman Overview `/` (filter tanggal UTC & portal, tren 7 & 14 hari, chart 7 hari, tabel topik + growth, modal detail artikel, Light/Dark/System theme, jam WIB live) dan halaman Pipeline Monitor `/pipeline/` (`LIVE AUTO-SYNC` auto-polling `5s/10s/30s/Off`, status Airflow 3.4 API/Scheduler/DAG Processor + fallback scheduler, pipeline Bronze → Silver → Gold → Serving, section `04 / ALIRAN REALTIME BERITA` berupa stepper 4 tahap per artikel `Bronze → NLP TF-IDF → Klaster Topik → Gold & UI` dengan filter tahap `clustered`/`queued`/`singleton`, preview `PENGELOMPOKAN TOPIK NLP`, kartu DAG `news_ingestion_pipeline` & `news_analytics_pipeline`, saturasi vocabulary NLP, serta riwayat `pipeline_runs` dengan filter DAG/status/trigger).
 5. **Orkestrasi (`airflow/dags/`, `src/scheduler.py`):**
-   - **Apache Airflow 3.4.1:** Menjalankan DAG `news_ingestion_pipeline` (`AIRFLOW_INGESTION_SCHEDULE`, default `0 */3 * * *`) dan `news_analytics_pipeline` (`AIRFLOW_ANALYTICS_SCHEDULE`, default `10,40 * * * *`) dengan trigger `"airflow"`.
-   - **Fallback Scheduler (`src/scheduler.py`):** Threading loop ringan berbasis `INGESTION_INTERVAL_SECONDS` dan `ANALYTICS_INTERVAL_SECONDS` dengan isolasi error per fase dan trigger `"scheduler"` — cocok untuk lokal atau server dengan RAM terbatas (mis. `t3.small`).
+   - **Apache Airflow 3.4.1:** Menjalankan DAG `news_ingestion_pipeline` (`AIRFLOW_INGESTION_SCHEDULE`, default `0 * * * *` / setiap 1 jam di menit `:00`) dan `news_analytics_pipeline` (`AIRFLOW_ANALYTICS_SCHEDULE`, default `10 * * * *` / setiap 1 jam di menit `:10`, 10 menit setelah ingestion agar fase cron tidak bergeser) dengan trigger `"airflow"`.
+   - **Fallback Scheduler (`src/scheduler.py`):** Threading loop ringan berbasis `INGESTION_INTERVAL_SECONDS` (default `3600` = `1 jam`) dan `ANALYTICS_INTERVAL_SECONDS` (default `4200` = `1 jam 10 menit`) dengan isolasi error per fase dan trigger `"scheduler"` — cocok untuk lokal atau server dengan RAM terbatas (mis. `t3.small`).
 
 ---
 
@@ -87,8 +87,11 @@ Sistem monitoring tren berita Indonesia lintas portal (**Detik**, **Republika**,
 - **Hardening Docker & Airflow Production:**
   - Menyamakan base image stage `app` pada `Dockerfile` menjadi `python:3.12-slim` (konsisten dengan image `airflow` dan `dashboard`).
   - Menambahkan `gunicorn` + `whitenoise` serta `collectstatic` ke `src/dashboard/Dockerfile` agar Django production serving lebih stabil dan aman dibanding `runserver --insecure`.
-  - Mengubah default `AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION` di `docker-compose.yml` menjadi configurable (default `false`) sehingga DAG langsung aktif saat pertama kali dijalankan, serta memberi buffer 10 menit pada default `AIRFLOW_ANALYTICS_SCHEDULE` (`10,40 * * * *`) setelah ingestion (`:00` / `:30`).
+  - Mengubah default `AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION` di `docker-compose.yml` menjadi configurable (default `false`) sehingga DAG langsung aktif saat pertama kali dijalankan, serta menjadwalkan `AIRFLOW_INGESTION_SCHEDULE` per `1 jam` (`0 * * * *`) dan `AIRFLOW_ANALYTICS_SCHEDULE` di menit `:10` (`10 * * * *`) dengan interval fallback `src/scheduler.py` `3600s` (`1 jam`) dan `4200s` (`1 jam 10 menit`).
   - Menambahkan service `scheduler` dengan Docker Compose `profiles: ["fallback"]` (`python -m src.scheduler`) untuk deployment server hemat RAM (seperti `t3.small`).
+- **Realtime Pipeline Trace & Live API (`/pipeline/`, `/api/pipeline/live`):**
+  - Menambahkan kontrol `LIVE AUTO-SYNC` (`5 dtk`, `10 dtk`, `30 dtk`, `Off`, jeda otomatis saat tab tidak aktif, dan mempertahankan rincian run `<details>` yang terbuka) di halaman `/pipeline/`.
+  - Menambahkan section `04 / ALIRAN REALTIME BERITA` yang menampilkan ringkasan tahap, filter chip AJAX (`clustered`, `queued`, `singleton`), jejak perjalanan 4 langkah tiap berita (`01 Bronze Ingest` → `02 NLP TF-IDF` → `03 Klaster Topik` → `04 Gold & UI`), tautan topik klaster + kata kunci NLP, preview `PENGELOMPOKAN TOPIK NLP`, serta endpoint `GET /api/pipeline/live`.
 
 ---
 

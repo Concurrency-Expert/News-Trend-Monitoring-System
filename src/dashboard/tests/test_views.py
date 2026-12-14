@@ -12,9 +12,12 @@ from monitor.api_client import fetch_stats_summary, fetch_topic_articles, fetch_
 from monitor.data import _load_window_trends, _normalize_trend_items, _safe_url, load_overview, load_topic
 from monitor.data import _safe_url
 from monitor.pipeline_data import (
+    _build_article_traces_and_clusters,
     _discover_dag_specs,
     _find_dags_dir,
+    _format_interval_seconds,
     _humanize_cron,
+    _safe_url as _pipeline_safe_url,
     build_pipeline_error_context,
 )
 from components.charts import build_daily_chart
@@ -543,4 +546,105 @@ class DashboardTests(SimpleTestCase):
         self.assertEqual(
             [item["dag_id"] for item in specs],
             ["news_ingestion_pipeline", "news_analytics_pipeline"],
+        )
+
+    def test_hourly_cron_and_interval_formatting(self):
+        self.assertEqual(_humanize_cron("0 * * * *"), "Setiap 1 jam (:00)")
+        self.assertEqual(_humanize_cron("10 * * * *"), "Setiap 1 jam (:10)")
+        self.assertEqual(_humanize_cron("25 * * * *"), "Setiap 1 jam (:25)")
+        self.assertEqual(_format_interval_seconds(3600), "1 jam")
+        self.assertEqual(_format_interval_seconds(4200), "1 jam 10 menit")
+        self.assertEqual(_pipeline_safe_url("javascript:alert(1)"), "")
+        self.assertEqual(_pipeline_safe_url("https://kompas.com/a"), "https://kompas.com/a")
+
+    def test_build_article_traces_and_clusters_stages(self):
+        now = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+        mock_db = MagicMock()
+        mock_db.articles.find.return_value.sort.return_value.limit.return_value = [
+            {
+                "url_hash": "h-clustered",
+                "title": "Berita Subsidi BBM",
+                "url": "https://kompas.com/1",
+                "source": "kompas",
+                "published_at": now,
+                "created_at": now,
+                "topic_id": "t-sub",
+            },
+            {
+                "url_hash": "h-singleton",
+                "title": "Berita Unik Tunggal",
+                "url": "https://detik.com/2",
+                "source": "detik",
+                "published_at": now,
+                "created_at": now,
+                "topic_id": None,
+            },
+            {
+                "url_hash": "h-queued",
+                "title": "Berita Baru Masuk Bronze",
+                "url": "https://cnbc.com/3",
+                "source": "cnbc",
+                "published_at": now,
+                "created_at": now,
+                "topic_id": None,
+            },
+        ]
+        mock_db.topics.find.return_value.sort.return_value.limit.return_value = [
+            {
+                "topic_id": "t-sub",
+                "label": "Subsidi BBM",
+                "keywords": ["subsidi", "bbm", "energi"],
+                "status": "active",
+                "article_count": 4,
+                "trend_score": 4.5,
+                "portal_count": 2,
+                "portals": ["kompas", "cnbc"],
+            }
+        ]
+        mock_db.topic_daily_stats.aggregate.return_value = [
+            {"_id": "t-sub", "date": "2026-12-14", "is_trending": True, "growth_rate": 120.0}
+        ]
+        nlp_state = {"seen_doc_keys": ["h-clustered", "h-singleton"]}
+
+        traces, counts, clusters = _build_article_traces_and_clusters(
+            mock_db, nlp_state, article_stage_filter=""
+        )
+        self.assertEqual(counts, {"total": 3, "clustered": 1, "queued": 1, "singleton": 1, "trending": 1})
+        self.assertEqual([t["stage_key"] for t in traces], ["clustered", "singleton", "queued"])
+        self.assertEqual(traces[0]["topic_label"], "Subsidi BBM")
+        self.assertEqual(clusters[0]["label"], "Subsidi BBM")
+
+        filtered, _, _ = _build_article_traces_and_clusters(
+            mock_db, nlp_state, article_stage_filter="queued"
+        )
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["url_hash"], "h-queued")
+
+    @patch("monitor.views.load_pipeline_overview")
+    def test_pipeline_monitor_article_stage_filter_and_live_ui(self, load):
+        ctx = build_pipeline_error_context(article_stage_filter="clustered", error="")
+        ctx["db_connected"] = True
+        load.return_value = ctx
+
+        res = self.client.get("/pipeline/?article_stage=clustered")
+        self.assertEqual(res.status_code, 200)
+        load.assert_called_once_with(
+            dag_filter="", status_filter="", trigger_filter="", article_stage_filter="clustered"
+        )
+        self.assertContains(res, "LIVE AUTO-SYNC")
+        self.assertContains(res, "Jejak pemrosesan berita")
+        self.assertContains(res, '<input type="hidden" name="article_stage" value="clustered">', html=False)
+
+        res_ajax = self.client.get(
+            "/pipeline/?article_stage=clustered",
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(res_ajax.status_code, 200)
+        self.assertContains(res_ajax, 'data-article-stage="clustered"')
+
+        load.reset_mock()
+        res_bad = self.client.get("/pipeline/?article_stage=unknown")
+        self.assertEqual(res_bad.status_code, 200)
+        load.assert_called_once_with(
+            dag_filter="", status_filter="", trigger_filter=""
         )

@@ -22,7 +22,7 @@ except ImportError:  # Allow local importing/testing outside an Airflow runtime.
     PythonOperator = None
 
 ANALYTICS_SCHEDULE = (
-    os.getenv("AIRFLOW_ANALYTICS_SCHEDULE", "*/30 * * * *").strip() or "*/30 * * * *"
+    os.getenv("AIRFLOW_ANALYTICS_SCHEDULE", "10 * * * *").strip() or "10 * * * *"
 )
 
 

@@ -17,6 +17,7 @@ from src.api.routes import get_repository
 from src.api.schemas import (
     ArticleDocument,
     HealthResponse,
+    PipelineLiveResponse,
     StatsSummaryResponse,
     TopicArticlesResponse,
     TopicDailyStatsDocument,
@@ -557,3 +558,71 @@ def test_get_stats_summary_endpoint() -> None:
         "cnbc": 30.0,
         "detik": 20.0,
     }
+
+
+def test_get_pipeline_live_endpoint() -> None:
+    now = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+    mock_repo = MagicMock()
+    mock_repo.get_live_pipeline_snapshot.return_value = {
+        "counts": {
+            "total_articles": 25,
+            "clustered_articles": 15,
+            "unassigned_articles": 10,
+            "active_topics": 4,
+            "archived_topics": 1,
+            "trending_topics": 1,
+        },
+        "recent_runs": [
+            {
+                "run_id": "news_analytics_pipeline__20261214T100000_ab12cd",
+                "dag_id": "news_analytics_pipeline",
+                "status": "success",
+                "trigger": "airflow",
+                "started_at": now,
+                "finished_at": now,
+                "duration_seconds": 3.5,
+            }
+        ],
+        "article_traces": [
+            {
+                "url_hash": "h1",
+                "title": "Berita Energi Baru",
+                "source": "kompas",
+                "url": "https://kompas.com/1",
+                "published_at": now,
+                "stage": "clustered",
+                "topic_id": "topik_1",
+                "topic_label": "Energi Baru",
+                "keywords": ["energi", "baru"],
+                "trend_score": 4.2,
+                "is_trending": True,
+            },
+            {
+                "url_hash": "h2",
+                "title": "Berita Antrean DAG",
+                "source": "cnbc",
+                "url": "https://cnbc.com/2",
+                "published_at": now,
+                "stage": "queued",
+                "topic_id": None,
+                "topic_label": None,
+                "keywords": [],
+                "trend_score": 0.0,
+                "is_trending": False,
+            },
+        ],
+        "generated_at": now,
+    }
+    app = _build_api_test_app(mock_repo)
+
+    res = asgi_get(app, "/api/pipeline/live", "article_limit=15&run_limit=5")
+    assert res.status_code == 200
+    parsed = PipelineLiveResponse(**res.json())
+    assert parsed.counts.total_articles == 25
+    assert parsed.counts.trending_topics == 1
+    assert len(parsed.article_traces) == 2
+    assert parsed.article_traces[0].stage == "clustered"
+    assert parsed.article_traces[1].stage == "queued"
+    mock_repo.get_live_pipeline_snapshot.assert_called_once_with(
+        article_limit=15, run_limit=5
+    )
