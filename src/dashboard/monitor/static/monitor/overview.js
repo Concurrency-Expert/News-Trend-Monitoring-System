@@ -33,6 +33,7 @@
       headerDate.dateTime = fragment.dataset.day;
       headerDate.textContent = fragment.dataset.dateLabel;
       window.renderNewsVolumeChart?.();
+      window.dispatchEvent?.(new Event('monitor:fragment-updated'));
       if (push) history.pushState({}, '', url);
       feedback.hidden = true;
     } catch (error) {

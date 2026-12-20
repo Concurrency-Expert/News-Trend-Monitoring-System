@@ -113,6 +113,7 @@
       main.replaceChildren(...fragment.childNodes);
       restoreOpenRunIds(openRunIds);
       syncLiveControls();
+      window.dispatchEvent?.(new Event('monitor:fragment-updated'));
       if (headerDate && fragment.dataset.dateLabel) {
         headerDate.textContent = fragment.dataset.dateLabel;
       }
