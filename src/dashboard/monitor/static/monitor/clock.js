@@ -12,7 +12,7 @@
 
   function updateClock() {
     const now = new Date();
-    clock.textContent = formatter.format(now);
+    clock.textContent = formatter.format(now).replace(/\./g, ':');
     clock.dateTime = now.toISOString();
   }
 

@@ -13,9 +13,16 @@
         ['light', 'dark', 'system'].includes(savedTheme) ? savedTheme : 'system';
     } catch (_) { document.documentElement.dataset.theme = 'system'; }
   </script>
-  <link rel="stylesheet" href="{% static 'monitor/style.css' %}">
+  <link rel="preload" href="{% static 'monitor/fonts/newsreader-var.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{% static 'monitor/fonts/geist-var.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{% static 'monitor/css/tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'monitor/css/base.css' %}">
+  <link rel="stylesheet" href="{% static 'monitor/css/components.css' %}">
+  {% block head_extra %}{% endblock %}
   <script src="{% static 'monitor/theme.js' %}" defer></script>
   <script src="{% static 'monitor/clock.js' %}" defer></script>
+  <script src="{% static 'monitor/js/core.js' %}" defer></script>
+  <script src="{% static 'monitor/js/covers.js' %}" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -29,16 +36,23 @@
         <a class="nav-link" href="{% url 'pipeline_monitor' %}"{% if request.resolver_match.url_name == 'pipeline_monitor' %} aria-current="page"{% endif %}>Pipeline DAG</a>
       </nav>
       <div class="nav-actions">
-        <span class="nav-caption">INDONESIA / BERITA</span>
-        {% block header_date %}{% endblock %}
-        <div class="live-clock" aria-label="Waktu sekarang di Jakarta">
-          <span class="clock-label">WIB / JAKARTA</span>
-          <time id="live-clock" class="clock-time">--:--:--</time>
+        <div class="nav-dateline">
+          {% block header_date %}{% endblock %}
+          <div class="live-clock" aria-label="Waktu sekarang di Jakarta">
+            <time id="live-clock" class="clock-time">--:--:--</time>
+            <span class="clock-label">WIB</span>
+          </div>
         </div>
         <div class="theme-switcher" role="group" aria-label="Tema tampilan">
-          <button type="button" data-theme-option="light" aria-pressed="false">Light</button>
-          <button type="button" data-theme-option="dark" aria-pressed="false">Dark</button>
-          <button type="button" data-theme-option="system" aria-pressed="false">System</button>
+          <button type="button" data-theme-option="light" aria-pressed="false" aria-label="Tema terang" title="Tema terang">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/></svg>
+          </button>
+          <button type="button" data-theme-option="dark" aria-pressed="false" aria-label="Tema gelap" title="Tema gelap">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z"/></svg>
+          </button>
+          <button type="button" data-theme-option="system" aria-pressed="false" aria-label="Ikuti tema sistem" title="Ikuti tema sistem">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="8.5" rx="1.5"/><path d="M5.5 13.5h5M8 11v2.5"/></svg>
+          </button>
         </div>
       </div>
     </div>
