@@ -1,77 +1,247 @@
 {% extends base_template %}
 {% load static %}
+{% block head_extra %}
+<link rel="stylesheet" href="{% static 'monitor/css/page-berita.css' %}">
+{% endblock %}
 {% block header_date %}
 <div class="nav-date"><time class="header-date" datetime="{{ day|date:'Y-m-d' }}">{{ day|date:'d M Y' }} UTC</time></div>
 {% endblock %}
 {% block content %}
+{% with day_str=day|date:'Y-m-d' %}
 <section class="hero" aria-labelledby="page-title">
   <div class="hero-copy">
-    <span class="eyebrow-pill"><span class="eyebrow-dot"></span>PANTAUAN BERITA</span>
+    <span class="eyebrow-pill"><span class="eyebrow-dot" aria-hidden="true"></span>PANTAUAN BERITA</span>
     <h1 id="page-title">News Trend<br>Monitoring <em>System.</em></h1>
     <p class="hero-description">Lihat volume liputan, keragaman media, dan pergerakan topik berita Indonesia dalam satu tampilan.</p>
-    <div class="hero-status"><span class="status-dot" aria-hidden="true"></span>{% if error %}Koneksi data terganggu{% elif latest %}Data berita tersedia{% else %}Menunggu data berita{% endif %}</div>
-  </div>
-  <div class="hero-visual" aria-label="Ringkasan periode data">
-    <div class="visual-header"><span>MONITOR / 01</span><span aria-hidden="true">↗</span></div>
-    <svg class="hero-art" viewBox="0 0 440 218" aria-hidden="true" focusable="false">
-      <rect class="art-soft" x="20" y="34" width="400" height="160" rx="17"/>
-      <path class="art-grid" d="M46 164H395M46 127H395M46 90H395M46 53H395"/>
-      <rect class="art-bar art-bar-a" x="77" y="123" width="38" height="41" rx="7"/>
-      <rect class="art-bar art-bar-b" x="142" y="104" width="38" height="60" rx="7"/>
-      <rect class="art-bar art-bar-a" x="207" y="72" width="38" height="92" rx="7"/>
-      <rect class="art-bar art-bar-b" x="272" y="89" width="38" height="75" rx="7"/>
-      <rect class="art-bar art-bar-a" x="337" y="55" width="38" height="109" rx="7"/>
-      <path class="art-line" d="M96 107L161 83L226 49L291 69L356 35"/>
-      <circle class="art-point" cx="96" cy="107" r="6"/><circle class="art-point" cx="161" cy="83" r="6"/>
-      <circle class="art-point" cx="226" cy="49" r="6"/><circle class="art-point" cx="291" cy="69" r="6"/>
-      <circle class="art-point" cx="356" cy="35" r="6"/>
-    </svg>
-    <div class="visual-footer"><span>ARTIKEL TERBARU</span>
-      <strong>{% if latest %}{{ latest|date:'d M Y H:i' }} UTC{% if latest_wib %} · {% if latest|date:'Y-m-d' == latest_wib|date:'Y-m-d' %}{{ latest_wib|date:'H:i' }} WIB{% else %}{{ latest_wib|date:'d M Y H:i' }} WIB{% endif %}{% endif %}{% else %}Belum tersedia{% endif %}</strong>
+    <div class="hero-meta">
+      <div class="hero-status{% if error %} is-error{% elif latest %} is-ok{% else %} is-waiting{% endif %}">
+        <span class="status-dot{% if not error and latest %} is-pulsing{% endif %}" aria-hidden="true"></span>
+        <span>{% if error %}Koneksi data terganggu{% elif latest %}Data berita tersedia{% else %}Menunggu data berita{% endif %}</span>
+      </div>
+      <div class="hero-timestamp">
+        <span class="hero-meta-label">MONITOR / 01 · ARTIKEL TERBARU</span>
+        <strong>{% if latest %}{{ latest|date:'d M Y H:i' }} UTC{% if latest_wib %} · {% if latest|date:'Y-m-d' == latest_wib|date:'Y-m-d' %}{{ latest_wib|date:'H:i' }} WIB{% else %}{{ latest_wib|date:'d M Y H:i' }} WIB{% endif %}{% endif %}{% else %}Belum tersedia{% endif %}</strong>
+      </div>
     </div>
+  </div>
+
+  <div class="hero-feature">
+    {% if trends_7d %}
+    <div class="hero-carousel" data-hero-carousel role="region" aria-roledescription="carousel" aria-label="Sorotan topik utama" tabindex="0">
+      <div class="hero-slides" data-carousel-track aria-live="off">
+        {% for item in trends_7d %}
+        <article class="hero-slide{% if forloop.first %} is-active{% endif %}" data-carousel-slide role="group" aria-roledescription="slide" aria-label="{{ forloop.counter }} dari {{ trends_7d|length }}"{% if not forloop.first %} aria-hidden="true"{% endif %}>
+          <a class="hero-slide-media" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all" tabindex="-1">
+            <figure class="cover cover--hero" data-cover data-label="{{ item.label }}" data-keywords="{{ item.keywords|slice:':5'|join:',' }}" data-topic-id="{{ item.topic_id|default:item.id }}"{% if forloop.first %} data-eager="1"{% endif %}></figure>
+          </a>
+          <div class="hero-slide-body">
+            <div class="hero-slide-meta">
+              <span class="rank-pill is-trending-rank">#{{ item.rank|default:forloop.counter }}</span>
+              <span class="trending-badge">TRENDING</span>
+              <span class="hero-slide-scope">7 HARI</span>
+            </div>
+            <h2 class="hero-slide-title">
+              <a href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all">{{ item.label }}</a>
+            </h2>
+            {% if item.keywords %}<p class="hero-slide-keywords">{{ item.keywords|slice:':5'|join:' · ' }}</p>{% endif %}
+            <div class="hero-slide-foot">
+              <div class="hero-slide-stats">
+                <span class="metric-cell">{% if item.peak_growth_rate != None %}+{{ item.peak_growth_rate|floatformat:1 }}% puncak{% elif item.growth_rate != None %}+{{ item.growth_rate|floatformat:1 }}% growth{% else %}Trending{% endif %}</span>
+                {% if item.trending_days %}<span class="metric-cell">{{ item.trending_days }} hari trending</span>{% endif %}
+                <span class="metric-cell">{{ item.article_count|default:item.window_volume }} total artikel</span>
+              </div>
+              <a class="link-arrow hero-slide-cta" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all">Baca topik <span aria-hidden="true">→</span></a>
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% if trends_7d|length > 1 %}
+      <div class="hero-carousel-controls">
+        <div class="hero-dots" role="group" aria-label="Pilih sorotan topik">
+          {% for item in trends_7d %}
+          <button type="button" class="hero-dot{% if forloop.first %} is-active{% endif %}" data-carousel-dot="{{ forloop.counter0 }}"{% if forloop.first %} aria-current="true"{% endif %} aria-label="Topik {{ forloop.counter }}: {{ item.label }}"><span class="hero-dot-progress" aria-hidden="true"></span></button>
+          {% endfor %}
+        </div>
+        <div class="hero-nav">
+          <button type="button" class="hero-nav-btn" data-carousel-pause aria-pressed="false" aria-label="Jeda pergantian otomatis">
+            <span data-pause-label>Jeda</span>
+          </button>
+          <button type="button" class="hero-nav-btn" data-carousel-prev aria-label="Topik sebelumnya">
+            <span aria-hidden="true">←</span>
+          </button>
+          <button type="button" class="hero-nav-btn" data-carousel-next aria-label="Topik berikutnya">
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% elif trends_14d %}
+    <div class="hero-carousel" data-hero-carousel role="region" aria-roledescription="carousel" aria-label="Sorotan topik utama" tabindex="0">
+      <div class="hero-slides" data-carousel-track aria-live="off">
+        {% for item in trends_14d %}
+        <article class="hero-slide{% if forloop.first %} is-active{% endif %}" data-carousel-slide role="group" aria-roledescription="slide" aria-label="{{ forloop.counter }} dari {{ trends_14d|length }}"{% if not forloop.first %} aria-hidden="true"{% endif %}>
+          <a class="hero-slide-media" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all" tabindex="-1">
+            <figure class="cover cover--hero" data-cover data-label="{{ item.label }}" data-keywords="{{ item.keywords|slice:':5'|join:',' }}" data-topic-id="{{ item.topic_id|default:item.id }}"{% if forloop.first %} data-eager="1"{% endif %}></figure>
+          </a>
+          <div class="hero-slide-body">
+            <div class="hero-slide-meta">
+              <span class="rank-pill is-trending-rank">#{{ item.rank|default:forloop.counter }}</span>
+              <span class="trending-badge">TRENDING</span>
+              <span class="hero-slide-scope">14 HARI</span>
+            </div>
+            <h2 class="hero-slide-title">
+              <a href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all">{{ item.label }}</a>
+            </h2>
+            {% if item.keywords %}<p class="hero-slide-keywords">{{ item.keywords|slice:':5'|join:' · ' }}</p>{% endif %}
+            <div class="hero-slide-foot">
+              <div class="hero-slide-stats">
+                <span class="metric-cell">{% if item.peak_growth_rate != None %}+{{ item.peak_growth_rate|floatformat:1 }}% puncak{% elif item.growth_rate != None %}+{{ item.growth_rate|floatformat:1 }}% growth{% else %}Trending{% endif %}</span>
+                {% if item.trending_days %}<span class="metric-cell">{{ item.trending_days }} hari trending</span>{% endif %}
+                <span class="metric-cell">{{ item.article_count|default:item.window_volume }} total artikel</span>
+              </div>
+              <a class="link-arrow hero-slide-cta" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all">Baca topik <span aria-hidden="true">→</span></a>
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% if trends_14d|length > 1 %}
+      <div class="hero-carousel-controls">
+        <div class="hero-dots" role="group" aria-label="Pilih sorotan topik">
+          {% for item in trends_14d %}
+          <button type="button" class="hero-dot{% if forloop.first %} is-active{% endif %}" data-carousel-dot="{{ forloop.counter0 }}"{% if forloop.first %} aria-current="true"{% endif %} aria-label="Topik {{ forloop.counter }}: {{ item.label }}"><span class="hero-dot-progress" aria-hidden="true"></span></button>
+          {% endfor %}
+        </div>
+        <div class="hero-nav">
+          <button type="button" class="hero-nav-btn" data-carousel-pause aria-pressed="false" aria-label="Jeda pergantian otomatis">
+            <span data-pause-label>Jeda</span>
+          </button>
+          <button type="button" class="hero-nav-btn" data-carousel-prev aria-label="Topik sebelumnya">
+            <span aria-hidden="true">←</span>
+          </button>
+          <button type="button" class="hero-nav-btn" data-carousel-next aria-label="Topik berikutnya">
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% elif ranked %}
+    <div class="hero-carousel" data-hero-carousel role="region" aria-roledescription="carousel" aria-label="Sorotan topik utama" tabindex="0">
+      <div class="hero-slides" data-carousel-track aria-live="off">
+        {% for item in ranked|slice:':5' %}
+        <article class="hero-slide{% if forloop.first %} is-active{% endif %}" data-carousel-slide role="group" aria-roledescription="slide" aria-label="{{ forloop.counter }} dari {{ ranked|slice:':5'|length }}"{% if not forloop.first %} aria-hidden="true"{% endif %}>
+          <a class="hero-slide-media" href="{% url 'topic_detail' item.id %}?date={{ day_str }}&amp;source={{ source|urlencode }}" tabindex="-1">
+            <figure class="cover cover--hero" data-cover data-label="{{ item.label }}" data-keywords="{{ item.keywords|slice:':5'|join:',' }}" data-topic-id="{{ item.id }}"{% if forloop.first %} data-eager="1"{% endif %}></figure>
+          </a>
+          <div class="hero-slide-body">
+            <div class="hero-slide-meta">
+              <span class="rank-pill{% if item.is_trending %} is-trending-rank{% endif %}">#{{ item.rank|default:forloop.counter }}</span>
+              {% if item.is_trending %}<span class="trending-badge">TRENDING</span>{% endif %}
+              <span class="hero-slide-scope">{{ day|date:'d M Y' }}</span>
+            </div>
+            <h2 class="hero-slide-title">
+              <a href="{% url 'topic_detail' item.id %}?date={{ day_str }}&amp;source={{ source|urlencode }}">{{ item.label }}</a>
+            </h2>
+            {% if item.keywords %}<p class="hero-slide-keywords">{{ item.keywords|slice:':5'|join:' · ' }}</p>{% endif %}
+            <div class="hero-slide-foot">
+              <div class="hero-slide-stats">
+                <span class="metric-cell">{{ item.count }} artikel</span>
+                <span class="metric-cell">{{ item.media_count }} media</span>
+                {% if has_daily_stats and item.growth != None %}<span class="metric-cell">{{ item.growth|floatformat:1 }}% growth</span>{% elif item.score != None %}<span class="metric-cell">Skor {{ item.score|floatformat:2 }}</span>{% endif %}
+              </div>
+              <a class="link-arrow hero-slide-cta" href="{% url 'topic_detail' item.id %}?date={{ day_str }}&amp;source={{ source|urlencode }}">Baca topik <span aria-hidden="true">→</span></a>
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% if ranked|length > 1 %}
+      <div class="hero-carousel-controls">
+        <div class="hero-dots" role="group" aria-label="Pilih sorotan topik">
+          {% for item in ranked|slice:':5' %}
+          <button type="button" class="hero-dot{% if forloop.first %} is-active{% endif %}" data-carousel-dot="{{ forloop.counter0 }}"{% if forloop.first %} aria-current="true"{% endif %} aria-label="Topik {{ forloop.counter }}: {{ item.label }}"><span class="hero-dot-progress" aria-hidden="true"></span></button>
+          {% endfor %}
+        </div>
+        <div class="hero-nav">
+          <button type="button" class="hero-nav-btn" data-carousel-pause aria-pressed="false" aria-label="Jeda pergantian otomatis">
+            <span data-pause-label>Jeda</span>
+          </button>
+          <button type="button" class="hero-nav-btn" data-carousel-prev aria-label="Topik sebelumnya">
+            <span aria-hidden="true">←</span>
+          </button>
+          <button type="button" class="hero-nav-btn" data-carousel-next aria-label="Topik berikutnya">
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="hero-empty">
+      <div class="hero-empty-head">
+        <span class="hero-meta-label">EDISI {{ day|date:'d M Y'|upper }}</span>
+        <span class="hero-meta-label">UTC</span>
+      </div>
+      <p class="hero-empty-title">Belum ada topik sorotan untuk periode ini.</p>
+      <p class="hero-empty-desc">{% if error %}Periksa koneksi layanan database lalu muat ulang halaman.{% else %}Begitu artikel masuk dan terklaster, topik utama akan otomatis muncul di sini.{% endif %}</p>
+    </div>
+    {% endif %}
   </div>
 </section>
 
-<section class="panel continuous-trends-panel" aria-labelledby="continuous-trends-title">
-  <div class="section-heading panel-heading">
+<section class="section continuous-trends-section" aria-labelledby="continuous-trends-title" data-trend-view="compare">
+  <header class="section-head">
     <div>
-      <span class="section-index">01 / TREN BERKESINAMBUNGAN</span>
+      <span class="kicker">01 / TREN BERKESINAMBUNGAN</span>
       <h2 id="continuous-trends-title">Topik trending 7 &amp; 14 hari terakhir</h2>
+      <p class="deck">Ringkasan topik lintas hari, tidak dipengaruhi filter tanggal di bawah.</p>
     </div>
-  </div>
+    <div class="seg trend-view-toggle" role="group" aria-label="Tampilan jendela tren">
+      <button type="button" data-trend-tab="compare" aria-pressed="true">Bandingkan</button>
+      <button type="button" data-trend-tab="7d" aria-pressed="false">7 hari</button>
+      <button type="button" data-trend-tab="14d" aria-pressed="false">14 hari</button>
+    </div>
+  </header>
+
   {% if api_summary %}
   <div class="api-summary-strip" aria-label="Ringkasan global dari API">
-    <span>Ringkasan API global:</span>
+    <span class="api-summary-label">Ringkasan API global:</span>
     <strong>{{ api_summary.total_articles }} artikel</strong>
     <span aria-hidden="true">·</span>
     <strong>{{ api_summary.active_topics }} topik aktif</strong>
   </div>
   {% endif %}
-  {% with day_str=day|date:'Y-m-d' %}
+
   <div class="continuous-trends-grid">
-    <article class="trend-window-card" aria-labelledby="trend-7d-title">
-      <div class="trend-card-header">
+    <article class="trend-window" data-trend-panel="7d" aria-labelledby="trend-7d-title">
+      <header class="trend-window-header">
         <div>
-          <span class="section-index">JENDELA 7 HARI</span>
+          <span class="kicker">JENDELA 7 HARI</span>
           <h3 id="trend-7d-title">Top 5 Trending (7 Hari)</h3>
         </div>
         <span class="window-pill">{{ trends_7d|length }}/5 TOPIK</span>
-      </div>
+      </header>
       {% if trends_7d %}
-      <ol class="trend-list">
+      <ol class="trend-list" data-trend-list>
         {% for item in trends_7d %}
-        <li class="trend-item">
-          <a class="trend-item-link" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all">
-            <div class="trend-item-top">
-              <span class="rank-pill is-trending-rank">#{{ item.rank|default:forloop.counter }}</span>
-              <span class="trend-topic-link">{{ item.label }}</span>
-              <span class="trending-badge">TRENDING</span>
-            </div>
-            {% if item.keywords %}<p class="trend-keywords">{{ item.keywords|slice:':5'|join:', ' }}</p>{% endif %}
-            <div class="trend-metrics">
-              <span class="metric-cell">{% if item.peak_growth_rate != None %}+{{ item.peak_growth_rate|floatformat:1 }}% puncak{% elif item.growth_rate != None %}+{{ item.growth_rate|floatformat:1 }}% growth{% else %}Trending{% endif %}</span>
-              {% if item.trending_days %}<span>{{ item.trending_days }} hari trending</span>{% endif %}
-              <span>{{ item.article_count|default:item.window_volume }} total artikel</span>
+        <li class="trend-item{% if forloop.first %} is-lead{% endif %}">
+          <a class="trend-item-link" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all" data-growth="{{ item.peak_growth_rate|default:item.growth_rate|default:0 }}" data-volume="{{ item.article_count|default:item.window_volume|default:0 }}">
+            <span class="trend-rank-num" aria-hidden="true">#{{ item.rank|default:forloop.counter }}</span>
+            <div class="trend-item-content">
+              <div class="trend-item-top">
+                <span class="sr-only">Peringkat #{{ item.rank|default:forloop.counter }} </span>
+                <span class="trend-topic-title">{{ item.label }}</span>
+              </div>
+              {% if item.keywords %}<p class="trend-keywords">{{ item.keywords|slice:':5'|join:', ' }}</p>{% endif %}
+              <div class="trend-bar-track" aria-hidden="true"><span class="trend-bar-fill" data-trend-bar></span></div>
+              <div class="trend-metrics">
+                <span class="metric-cell trend-metric-primary">{% if item.peak_growth_rate != None %}+{{ item.peak_growth_rate|floatformat:1 }}% puncak{% elif item.growth_rate != None %}+{{ item.growth_rate|floatformat:1 }}% growth{% else %}Trending{% endif %}</span>
+                {% if item.trending_days %}<span class="metric-cell">{{ item.trending_days }} hari trending</span>{% endif %}
+                <span class="metric-cell">{{ item.article_count|default:item.window_volume }} total artikel</span>
+              </div>
             </div>
           </a>
         </li>
@@ -82,29 +252,32 @@
       {% endif %}
     </article>
 
-    <article class="trend-window-card" aria-labelledby="trend-14d-title">
-      <div class="trend-card-header">
+    <article class="trend-window" data-trend-panel="14d" aria-labelledby="trend-14d-title">
+      <header class="trend-window-header">
         <div>
-          <span class="section-index">JENDELA 14 HARI</span>
+          <span class="kicker">JENDELA 14 HARI</span>
           <h3 id="trend-14d-title">Top 5 Trending (14 Hari)</h3>
         </div>
         <span class="window-pill">{{ trends_14d|length }}/5 TOPIK</span>
-      </div>
+      </header>
       {% if trends_14d %}
-      <ol class="trend-list">
+      <ol class="trend-list" data-trend-list>
         {% for item in trends_14d %}
-        <li class="trend-item">
-          <a class="trend-item-link" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all">
-            <div class="trend-item-top">
-              <span class="rank-pill is-trending-rank">#{{ item.rank|default:forloop.counter }}</span>
-              <span class="trend-topic-link">{{ item.label }}</span>
-              <span class="trending-badge">TRENDING</span>
-            </div>
-            {% if item.keywords %}<p class="trend-keywords">{{ item.keywords|slice:':5'|join:', ' }}</p>{% endif %}
-            <div class="trend-metrics">
-              <span class="metric-cell">{% if item.peak_growth_rate != None %}+{{ item.peak_growth_rate|floatformat:1 }}% puncak{% elif item.growth_rate != None %}+{{ item.growth_rate|floatformat:1 }}% growth{% else %}Trending{% endif %}</span>
-              {% if item.trending_days %}<span>{{ item.trending_days }} hari trending</span>{% endif %}
-              <span>{{ item.article_count|default:item.window_volume }} total artikel</span>
+        <li class="trend-item{% if forloop.first %} is-lead{% endif %}">
+          <a class="trend-item-link" href="{% url 'topic_detail' item.topic_id|default:item.id %}?date={{ item.date|default:day_str }}&amp;window=all" data-growth="{{ item.peak_growth_rate|default:item.growth_rate|default:0 }}" data-volume="{{ item.article_count|default:item.window_volume|default:0 }}">
+            <span class="trend-rank-num" aria-hidden="true">#{{ item.rank|default:forloop.counter }}</span>
+            <div class="trend-item-content">
+              <div class="trend-item-top">
+                <span class="sr-only">Peringkat #{{ item.rank|default:forloop.counter }} </span>
+                <span class="trend-topic-title">{{ item.label }}</span>
+              </div>
+              {% if item.keywords %}<p class="trend-keywords">{{ item.keywords|slice:':5'|join:', ' }}</p>{% endif %}
+              <div class="trend-bar-track" aria-hidden="true"><span class="trend-bar-fill" data-trend-bar></span></div>
+              <div class="trend-metrics">
+                <span class="metric-cell trend-metric-primary">{% if item.peak_growth_rate != None %}+{{ item.peak_growth_rate|floatformat:1 }}% puncak{% elif item.growth_rate != None %}+{{ item.growth_rate|floatformat:1 }}% growth{% else %}Trending{% endif %}</span>
+                {% if item.trending_days %}<span class="metric-cell">{{ item.trending_days }} hari trending</span>{% endif %}
+                <span class="metric-cell">{{ item.article_count|default:item.window_volume }} total artikel</span>
+              </div>
             </div>
           </a>
         </li>
@@ -115,22 +288,28 @@
       {% endif %}
     </article>
   </div>
-  {% endwith %}
 </section>
 
-<section class="filter-section" aria-label="Filter berita">
-  <div class="filter-heading"><span class="section-index">02 / FILTER</span><strong>Atur tampilan data</strong></div>
+<section class="filter-section berita-filter" aria-label="Filter berita">
+  <header class="section-head">
+    <div>
+      <span class="kicker">02 / FILTER</span>
+      <h2>Atur tampilan data</h2>
+    </div>
+  </header>
   <form class="filters" method="get">
     <label><span class="filter-label">Tanggal pantauan (UTC)</span>
-      <input type="date" name="date" value="{{ day|date:'Y-m-d' }}"></label>
+      <input type="date" name="date" value="{{ day_str }}" autocomplete="off"></label>
     <label><span class="filter-label">Media</span>
-      <select name="source">
+      <select name="source" autocomplete="off">
         <option value="">Semua media</option>
         {% for item in sources %}<option value="{{ item }}" {% if source == item %}selected{% endif %}>{{ item }}</option>{% endfor %}
       </select>
     </label>
-    <button class="primary-button" type="submit">Terapkan <span aria-hidden="true">→</span></button>
-    <a class="reset-link" href="{% url 'overview' %}">Atur ulang</a>
+    <div class="filter-actions">
+      <button class="primary-button" type="submit">Terapkan <span aria-hidden="true">→</span></button>
+      <a class="reset-link" href="{% url 'overview' %}">Atur ulang</a>
+    </div>
   </form>
 </section>
 
@@ -138,56 +317,164 @@
 {% elif not latest %}<div class="notice">Belum ada artikel di database. Jalankan pipeline ingestion untuk mulai menampilkan data.</div>
 {% elif total == 0 %}<div class="notice">Tidak ada artikel untuk tanggal dan media yang dipilih.</div>{% endif %}
 
-<section class="summary-section" aria-labelledby="summary-title">
-  <div class="section-heading"><div><span class="section-index">03 / RINGKASAN</span><h2 id="summary-title">Angka utama</h2></div><span>Periode {{ day|date:'d M Y' }} · UTC</span></div>
-  <div class="kpis">
+<section class="section summary-section" aria-labelledby="summary-title">
+  <header class="section-head">
+    <div>
+      <span class="kicker">03 / RINGKASAN</span>
+      <h2 id="summary-title">Angka utama</h2>
+    </div>
+    <span class="section-head-meta">Periode {{ day|date:'d M Y' }} · UTC</span>
+  </header>
+  <div class="kpi-strip">
     {% for card in cards %}
-    <div class="kpi-card">
-      <div class="kpi-top"><span class="kpi-icon" aria-hidden="true">0{{ forloop.counter }}</span><span class="kpi-arrow" aria-hidden="true">↗</span></div>
+    <div class="kpi-item">
       <span class="kpi-label">{{ card.label }}</span>
-      <strong class="kpi-value">{{ card.value|default_if_none:'—' }}</strong>
-      <small>{{ card.hint }}</small>
+      <strong class="kpi-value"{% if card.value != None %} data-countup{% endif %}>{{ card.value|default_if_none:'—' }}</strong>
+      <small class="kpi-hint">{{ card.hint }}</small>
     </div>
     {% endfor %}
   </div>
 </section>
 
-<section class="panel chart-panel" aria-labelledby="chart-title">
-  <div class="section-heading panel-heading"><div><span class="section-index">04 / AKTIVITAS</span><h2 id="chart-title">Volume artikel</h2></div><span class="panel-tag">7 HARI TERAKHIR</span></div>
-  <p class="section-description">Jumlah artikel yang terbit per hari untuk filter yang dipilih.</p>
-  <div class="chart-wrap"><canvas id="volume-chart" role="img" aria-label="Grafik volume artikel tujuh hari" tabindex="0"></canvas><div id="chart-tooltip" class="chart-tooltip" hidden></div></div>
+<section class="section chart-section" aria-labelledby="chart-title">
+  <header class="section-head">
+    <div>
+      <span class="kicker">04 / AKTIVITAS</span>
+      <h2 id="chart-title">Volume artikel</h2>
+      <p class="deck">Jumlah artikel yang terbit per hari untuk filter yang dipilih. Klik titik atau batang untuk berpindah tanggal.</p>
+    </div>
+    <div class="chart-head-actions">
+      <span class="panel-tag">7 HARI TERAKHIR</span>
+      <div class="seg chart-mode-toggle" role="group" aria-label="Jenis grafik">
+        <button type="button" data-chart-mode="area" aria-pressed="true">Area</button>
+        <button type="button" data-chart-mode="bar" aria-pressed="false">Batang</button>
+      </div>
+    </div>
+  </header>
+  <div class="chart-wrap">
+    <canvas id="volume-chart" data-selected-day="{{ day_str }}" role="img" aria-label="Grafik volume artikel tujuh hari. Gunakan panah kiri dan kanan untuk memilih tanggal, lalu Enter untuk memfilter." tabindex="0"></canvas>
+    <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
+  </div>
   <div id="chart-labels" class="chart-labels"></div>
   <ul class="sr-only">{% for point in chart %}<li>{{ point.date }}: {{ point.count }} artikel</li>{% endfor %}</ul>
   {{ chart|json_script:'chart-data' }}
 </section>
 
-<section class="panel ranking-panel" aria-labelledby="ranking-title">
-  <div class="section-heading panel-heading"><div><span class="section-index">05 / TOPIK</span><h2 id="ranking-title">Peringkat topik</h2></div><span class="panel-tag">{% if has_daily_stats %}GROWTH HARIAN{% else %}SKOR TREN TERKINI{% endif %}</span></div>
-  <p class="section-description">Pilih topik untuk melihat artikel dari media sumber.{% if has_daily_stats and trending_count %} <strong>{{ trending_count }} topik trending</strong> disorot sesuai statistik harian.{% endif %}</p>
-  <div class="table-wrap"><table>
-    <thead><tr><th scope="col">Peringkat</th><th scope="col">Topik</th><th scope="col">Artikel</th><th scope="col">Media</th><th scope="col">{% if has_daily_stats %}Growth{% else %}Skor tren{% endif %}</th><th scope="col"><span class="sr-only">Rincian</span></th></tr></thead>
-    <tbody>
+{% if ranked %}
+<section class="section topic-map-section" aria-labelledby="topic-map-title">
+  <header class="section-head">
+    <div>
+      <span class="kicker">04B / PETA TOPIK</span>
+      <h2 id="topic-map-title">Sebaran proporsional liputan</h2>
+      <p class="deck">Luas bidang mengikuti jumlah artikel per topik. Warna lebih pekat menandakan pertumbuhan atau skor tren lebih tinggi.</p>
+    </div>
+    <div class="topic-map-legend" aria-label="Legenda peta topik">
+      <span class="legend-item"><span class="legend-swatch is-regular" aria-hidden="true"></span>Reguler</span>
+      <span class="legend-item"><span class="legend-swatch is-trending" aria-hidden="true"></span>Trending</span>
+    </div>
+  </header>
+  <div class="topic-map-wrap" data-topic-map data-has-daily-stats="{% if has_daily_stats %}1{% else %}0{% endif %}">
+    <div class="topic-map-grid" data-topic-map-grid>
       {% for topic in ranked %}
-      <tr{% if topic.is_trending %} class="is-trending-row"{% endif %}>
-        <td class="rank-cell" data-label="Peringkat"><span class="rank-pill{% if topic.is_trending %} is-trending-rank{% endif %}">#{{ topic.rank|default:forloop.counter }}</span></td>
-        <td class="topic-cell" data-label="Topik">
-          <div class="topic-title-row">
-            <a class="topic-name" href="{% url 'topic_detail' topic.id %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}">{{ topic.label }}</a>
-            {% if topic.is_trending %}<span class="trending-badge">TRENDING</span>{% endif %}
-          </div>
-          {% if topic.keywords %}<small>{{ topic.keywords|join:', ' }}</small>{% endif %}
-          {% if topic.partial_baseline %}<small class="partial-label">Baseline parsial</small>{% endif %}</td>
-        <td data-label="Artikel">{{ topic.count }}</td><td data-label="Media">{{ topic.media_count }}</td>
-        <td data-label="{% if has_daily_stats %}Growth{% else %}Skor tren{% endif %}" class="metric-cell">{% if has_daily_stats %}{% if topic.growth != None %}{{ topic.growth|floatformat:1 }}%{% else %}—{% endif %}{% else %}{% if topic.score != None %}{{ topic.score|floatformat:2 }}{% else %}—{% endif %}{% endif %}</td>
-        <td class="action-cell"><a href="{% url 'topic_detail' topic.id %}?date={{ day|date:'Y-m-d' }}&amp;source={{ source|urlencode }}">Lihat artikel <span aria-hidden="true">↗</span></a></td>
-      </tr>
-      {% empty %}<tr><td colspan="6" class="empty-row">Belum ada topik dengan artikel pada periode ini.</td></tr>{% endfor %}
-    </tbody>
-  </table></div>
+      <a class="topic-map-tile{% if topic.is_trending %} is-trending{% endif %}"
+         href="{% url 'topic_detail' topic.id %}?date={{ day_str }}&amp;source={{ source|urlencode }}"
+         data-map-tile
+         data-rank="{{ topic.rank|default:forloop.counter }}"
+         data-label="{{ topic.label }}"
+         data-count="{{ topic.count }}"
+         data-media="{{ topic.media_count }}"
+         data-growth="{% if topic.growth != None %}{{ topic.growth }}{% endif %}"
+         data-score="{% if topic.score != None %}{{ topic.score }}{% endif %}"
+         data-trending="{% if topic.is_trending %}1{% else %}0{% endif %}">
+        <span class="map-tile-rank mono" aria-hidden="true">#{{ topic.rank|default:forloop.counter }}</span>
+        <span class="map-tile-title">{{ topic.label }}</span>
+        <span class="map-tile-meta metric-cell">{{ topic.count }} artikel{% if topic.is_trending %} · TRENDING{% endif %}</span>
+      </a>
+      {% endfor %}
+    </div>
+    <div class="topic-map-tooltip" data-topic-map-tooltip role="tooltip" hidden></div>
+  </div>
 </section>
+{% endif %}
+
+<section class="section ranking-section" aria-labelledby="ranking-title">
+  <header class="section-head">
+    <div>
+      <span class="kicker">05 / TOPIK</span>
+      <h2 id="ranking-title">Peringkat topik</h2>
+      <p class="deck">Pilih topik untuk melihat artikel dari media sumber.{% if has_daily_stats and trending_count %} <strong>{{ trending_count }} topik trending</strong> disorot sesuai statistik harian.{% endif %}</p>
+    </div>
+    <span class="panel-tag">{% if has_daily_stats %}GROWTH HARIAN{% else %}SKOR TREN TERKINI{% endif %}</span>
+  </header>
+
+  {% if ranked %}
+  <div class="ranking-controls">
+    <div class="search-field ranking-search">
+      <label class="sr-only" for="topic-search">Cari topik atau kata kunci</label>
+      <svg class="search-field-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <input id="topic-search" type="search" data-topic-search placeholder="Cari topik atau kata kunci…" autocomplete="off" spellcheck="false">
+    </div>
+    <button type="button" class="chip" data-filter-trending aria-pressed="false">Hanya trending</button>
+    <span class="ranking-count mono" data-ranking-count aria-live="polite">{{ ranked|length }} topik</span>
+  </div>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table class="ranking-table" data-ranking-table>
+      <thead>
+        <tr>
+          <th scope="col"><button type="button" class="sort-btn" data-sort-key="rank" aria-sort="ascending">Peringkat</button></th>
+          <th scope="col"><button type="button" class="sort-btn" data-sort-key="label" aria-sort="none">Topik</button></th>
+          <th scope="col" class="num-col"><button type="button" class="sort-btn" data-sort-key="count" aria-sort="none">Artikel</button></th>
+          <th scope="col" class="num-col"><button type="button" class="sort-btn" data-sort-key="media" aria-sort="none">Media</button></th>
+          <th scope="col" class="num-col"><button type="button" class="sort-btn" data-sort-key="metric" aria-sort="none">{% if has_daily_stats %}Growth{% else %}Skor tren{% endif %}</button></th>
+          <th scope="col" class="action-col"><span class="sr-only">Rincian</span></th>
+        </tr>
+      </thead>
+      <tbody data-ranking-body>
+        {% for topic in ranked %}
+        <tr{% if topic.is_trending %} class="is-trending-row"{% endif %}
+            data-topic-row
+            data-rank="{{ topic.rank|default:forloop.counter }}"
+            data-label="{{ topic.label|lower }}"
+            data-keywords="{{ topic.keywords|join:' '|lower }}"
+            data-count="{{ topic.count|default:0 }}"
+            data-media="{{ topic.media_count|default:0 }}"
+            data-metric="{% if has_daily_stats %}{{ topic.growth|default_if_none:'-999999' }}{% else %}{{ topic.score|default_if_none:'-999999' }}{% endif %}"
+            data-trending="{% if topic.is_trending %}1{% else %}0{% endif %}">
+          <td class="rank-cell" data-label="Peringkat"><span class="rank-pill{% if topic.is_trending %} is-trending-rank{% endif %}">#{{ topic.rank|default:forloop.counter }}</span></td>
+          <td class="topic-cell" data-label="Topik">
+            <div class="topic-row-text">
+              <div class="topic-title-row">
+                <a class="topic-name" href="{% url 'topic_detail' topic.id %}?date={{ day_str }}&amp;source={{ source|urlencode }}">{{ topic.label }}</a>
+                {% if topic.is_trending %}<span class="trending-badge">TRENDING</span>{% endif %}
+              </div>
+              {% if topic.keywords %}<small>{{ topic.keywords|slice:':5'|join:', ' }}</small>{% endif %}
+              {% if topic.partial_baseline %}<small class="partial-label">Baseline parsial</small>{% endif %}
+            </div>
+          </td>
+          <td class="metric-cell num-col" data-label="Artikel">{{ topic.count }}</td>
+          <td class="metric-cell num-col" data-label="Media">{{ topic.media_count }}</td>
+          <td data-label="{% if has_daily_stats %}Growth{% else %}Skor tren{% endif %}" class="metric-cell num-col">{% if has_daily_stats %}{% if topic.growth != None %}{{ topic.growth|floatformat:1 }}%{% else %}—{% endif %}{% else %}{% if topic.score != None %}{{ topic.score|floatformat:2 }}{% else %}—{% endif %}{% endif %}</td>
+          <td class="action-cell action-col"><a class="link-arrow" href="{% url 'topic_detail' topic.id %}?date={{ day_str }}&amp;source={{ source|urlencode }}">Lihat artikel <span aria-hidden="true">→</span></a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="empty-row">Belum ada topik dengan artikel pada periode ini.</td></tr>
+        {% endfor %}
+        <tr data-ranking-empty hidden><td colspan="6" class="empty-row">Tidak ada topik yang cocok dengan pencarian. <button type="button" class="reset-table-btn" data-reset-ranking>Atur ulang filter</button></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
 {% if latest %}<p class="updated">Pembaruan artikel terakhir: {{ latest|date:'d M Y H:i' }} UTC{% if latest_wib %} · {% if latest|date:'Y-m-d' == latest_wib|date:'Y-m-d' %}{{ latest_wib|date:'H:i' }} WIB{% else %}{{ latest_wib|date:'d M Y H:i' }} WIB{% endif %}{% endif %}</p>{% endif %}
+{% endwith %}
 {% if not fragment %}
 <script src="{% static 'monitor/chart.js' %}" defer></script>
 <script src="{% static 'monitor/overview.js' %}" defer></script>
+<script src="{% static 'monitor/js/berita.js' %}" defer></script>
 {% endif %}
 {% endblock %}

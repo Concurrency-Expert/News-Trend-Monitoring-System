@@ -1,0 +1,210 @@
+/* Design tokens — News Trend Monitor (editorial newsroom).
+   Theme is chosen by <html data-theme="light|dark|system">. */
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("../fonts/newsreader-var.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("../fonts/newsreader-var-italic.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("../fonts/geist-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../fonts/geist-mono-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --paper: #f5f1e8;
+  --paper-2: #efe9dc;
+  --surface: #fbf9f3;
+  --surface-2: #f1ece0;
+  --inverse: #14110f;
+  --on-inverse: #f5f1e8;
+
+  /* text */
+  --ink: #17140f;
+  --ink-2: #3a352c;
+  --muted: #5d574b;
+  --faint: #8b8474;
+
+  /* lines */
+  --line: #d6cebd;
+  --line-strong: #17140f;
+  --line-soft: #e6dfd0;
+
+  /* brand + semantic */
+  --accent: #b3321c;          /* trending / breaking */
+  --accent-ink: #8f2412;
+  --accent-soft: #f6dcd4;
+  --link: #17140f;
+  --info: #1d5aa8;
+  --info-soft: #dbe7f6;
+  --ok: #2b7a4b;
+  --ok-soft: #d8ecdf;
+  --warn: #9a6410;
+  --warn-soft: #f4e6c8;
+  --fail: #b3261e;
+  --fail-soft: #f7d9d6;
+  --run: #1d5aa8;
+  --run-soft: #dbe7f6;
+
+  /* data viz */
+  --viz-1: #b3321c;
+  --viz-2: #3d372e;
+  --viz-3: #b07418;
+  --viz-4: #4e6b58;
+  --viz-5: #7d6352;
+  --viz-grid: #dfd8c8;
+  --viz-fill: rgba(179, 50, 28, .12);
+
+  /* elevation */
+  --shadow-1: 0 1px 0 rgba(23, 20, 15, .06);
+  --shadow-2: 0 10px 30px -12px rgba(23, 20, 15, .22);
+  --focus: #1d5aa8;
+
+  /* type */
+  --font-display: "Newsreader", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-ui: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --fs-xs: .6875rem;
+  --fs-0: .75rem;
+  --fs-1: .8125rem;
+  --fs-2: .9375rem;
+  --fs-3: 1.0625rem;
+  --fs-4: clamp(1.2rem, 1.1rem + .5vw, 1.5rem);
+  --fs-5: clamp(1.5rem, 1.25rem + 1.2vw, 2.25rem);
+  --fs-6: clamp(2rem, 1.4rem + 2.8vw, 3.75rem);
+  --fs-7: clamp(2.6rem, 1.6rem + 4.6vw, 5.5rem);
+
+  /* space + shape */
+  --sp-1: .25rem;
+  --sp-2: .5rem;
+  --sp-3: .75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.5rem;
+  --sp-6: 2rem;
+  --sp-7: 3rem;
+  --sp-8: 4.5rem;
+  --sp-9: 7rem;
+  --radius-1: 3px;
+  --radius-2: 8px;
+  --radius-3: 14px;
+  --shell: 1320px;
+  --gutter: clamp(16px, 4vw, 48px);
+  --header-h: 64px;
+
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --dur-1: 140ms;
+  --dur-2: 280ms;
+  --dur-3: 600ms;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #12110f;
+  --paper-2: #171512;
+  --surface: #1c1916;
+  --surface-2: #24201c;
+  --inverse: #f2ede2;
+  --on-inverse: #12110f;
+
+  --ink: #f2ede2;
+  --ink-2: #d6cfc0;
+  --muted: #a09889;
+  --faint: #756e61;
+
+  --line: #2f2a24;
+  --line-strong: #eae3d5;
+  --line-soft: #231f1a;
+
+  --accent: #e05a3f;
+  --accent-ink: #ee7b63;
+  --accent-soft: #281915;
+  --link: #f2ede2;
+  --info: #78a9de;
+  --info-soft: #182330;
+  --ok: #58b87c;
+  --ok-soft: #14261b;
+  --warn: #dca442;
+  --warn-soft: #2a2110;
+  --fail: #e86b60;
+  --fail-soft: #2c1715;
+  --run: #78a9de;
+  --run-soft: #182330;
+
+  --viz-1: #e05a3f;
+  --viz-2: #9e9788;
+  --viz-3: #dca442;
+  --viz-4: #6fa884;
+  --viz-5: #b39580;
+  --viz-grid: #2a2520;
+  --viz-fill: rgba(224, 90, 63, .15);
+
+  --shadow-1: 0 1px 0 rgba(0, 0, 0, .35);
+  --shadow-2: 0 16px 36px -14px rgba(0, 0, 0, .6);
+  --focus: #8ab4e8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    color-scheme: dark;
+    --paper: #12110f;
+    --paper-2: #171512;
+    --surface: #1c1916;
+    --surface-2: #24201c;
+    --inverse: #f2ede2;
+    --on-inverse: #12110f;
+    --ink: #f2ede2;
+    --ink-2: #d6cfc0;
+    --muted: #a09889;
+    --faint: #756e61;
+    --line: #2f2a24;
+    --line-strong: #eae3d5;
+    --line-soft: #231f1a;
+    --accent: #e05a3f;
+    --accent-ink: #ee7b63;
+    --accent-soft: #281915;
+    --link: #f2ede2;
+    --info: #78a9de;
+    --info-soft: #182330;
+    --ok: #58b87c;
+    --ok-soft: #14261b;
+    --warn: #dca442;
+    --warn-soft: #2a2110;
+    --fail: #e86b60;
+    --fail-soft: #2c1715;
+    --run: #78a9de;
+    --run-soft: #182330;
+    --viz-1: #e05a3f;
+    --viz-2: #9e9788;
+    --viz-3: #dca442;
+    --viz-4: #6fa884;
+    --viz-5: #b39580;
+    --viz-grid: #2a2520;
+    --viz-fill: rgba(224, 90, 63, .15);
+    --shadow-1: 0 1px 0 rgba(0, 0, 0, .35);
+    --shadow-2: 0 16px 36px -14px rgba(0, 0, 0, .6);
+    --focus: #8ab4e8;
+  }
+}
